@@ -122,6 +122,11 @@ UI_NET_ONLINE = "ONLINE"  # mark at the top right of the live and the latest scr
 UI_NET_OFFLINE = "OFFLINE"
 UI_NET_ONLINE_COLOUR = UI_GREEN
 UI_NET_OFFLINE_COLOUR = UI_ALERT
+UI_SWITCH_PRINT = "PRINTS:{}"  # live screen, second status row: left, and
+UI_SWITCH_UPLOAD = "UPLOADS:{}"  # right (both aligned to the sides of the video)
+UI_SWITCH_ON, UI_SWITCH_OFF = "ON", "OFF"
+UI_SWITCH_ON_COLOUR = UI_GREEN
+UI_SWITCH_OFF_COLOUR = UI_ALERT
 UI_KNOB_ERROR = (
     "HATA!"  # shown instead of the value of a knob whose effect was switched off
 )
@@ -142,6 +147,7 @@ UI_LATEST_SAVED = "> STATUS: CAPTURE_SAVED"
 UI_LATEST_UPLOAD = {
     "SUCCESS": "> STATUS: UPLOAD_COMPLETE",
     "FAILED": "> CLOUD_UPLOAD_FAILED",
+    "OFF": "> STATUS: UPLOAD_OFF",
 }
 UI_LATEST_UPLOAD_PENDING = "> INIT_UPLOADING..."
 UI_LATEST_FOOTER = "> FOTOĞRAF ÇEKME MODUNA GERİ DÖNMEK İÇİN DÜĞMEYE BAS!"
@@ -346,12 +352,34 @@ NET_SURFS = {
     False: _net_mark(UI_NET_OFFLINE, UI_NET_OFFLINE_COLOUR),
 }
 NET_POS = {
-    state: surf.get_rect(topright=(VIDEO_RECT.right, CLEARANCE_MARGIN)).topleft
+    state: surf.get_rect(topright=(VIDEO_RECT.right, HEADER_ROW1_Y)).topleft
     for state, surf in NET_SURFS.items()
 }
 NET_POS_LATEST = {
     state: surf.get_rect(topright=(VIDEO_RECT.right, HEADER_ROW2_Y)).topleft
     for state, surf in NET_SURFS.items()
+}
+
+
+# 2c. PRINTS / UPLOADS marks: the second status row of the live screen. PRINTS sits at the left
+# edge of the video, UPLOADS at its right edge, like the header and the ONLINE mark above them.
+def _switch_marks(template):
+    return {
+        True: ui_font.render(
+            template.format(UI_SWITCH_ON), True, UI_SWITCH_ON_COLOUR
+        ).convert_alpha(),
+        False: ui_font.render(
+            template.format(UI_SWITCH_OFF), True, UI_SWITCH_OFF_COLOUR
+        ).convert_alpha(),
+    }
+
+
+PRINT_MARK_SURFS = _switch_marks(UI_SWITCH_PRINT)
+UPLOAD_MARK_SURFS = _switch_marks(UI_SWITCH_UPLOAD)
+PRINT_MARK_POS = (VIDEO_RECT.left, HEADER_ROW2_Y)
+UPLOAD_MARK_POS = {
+    state: surf.get_rect(topright=(VIDEO_RECT.right, HEADER_ROW2_Y)).topleft
+    for state, surf in UPLOAD_MARK_SURFS.items()
 }
 
 # 3. Notice box (camera problem in the live view, print problem while printing)
@@ -592,6 +620,7 @@ try:
             countdown_val = server.ACTIVE_SESSION["countdown_remaining"]
             countdown_start_time = server.ACTIVE_SESSION.get("countdown_start_time", 0)
             upload_status = server.ACTIVE_SESSION["upload_status"]
+            current_print_state = server.ACTIVE_SESSION["print_state"]
             current_knobs = server.ACTIVE_SESSION.get("knobs", [0] * 6)
         # Session notice, power action in progress, or the camera message (locks taken one at a time)
         current_notice = server.current_notice()
@@ -664,7 +693,11 @@ try:
             pygame.draw.rect(virtual_canvas, UI_GREEN, VIDEO_RECT, VIDEO_BORDER_PX)
 
             # Draw QR placement guide indicator (live & countdown only)
-            if QR_GUIDE_ENABLED and current_mode != "countdown":
+            if (
+                QR_GUIDE_ENABLED
+                and current_mode != "countdown"
+                and server.UPLOAD_SWITCH_ON.is_set()
+            ):
                 virtual_canvas.blit(qr_guide_surface, QR_GUIDE_POS)
 
             # Compute Ticker Tape Ribbon Physics
@@ -698,7 +731,7 @@ try:
                 c_delta = time.monotonic() - countdown_start_time
                 if c_delta < server.FLASH_DURATION:
                     virtual_canvas.fill(server.FLASH_COLOUR, VIDEO_RECT)
-                else:
+                elif current_print_state != "off":
                     virtual_canvas.blit(PRINTING_SURF, PRINTING_RECT)
 
             # Notice over the video (camera problem, print problem)
@@ -711,13 +744,22 @@ try:
 
             # Draw Header Title above the video stream
             header_surf = ui_font.render(UI_HEADER, True, UI_GREEN)
-            virtual_canvas.blit(header_surf, (PADDING_LEFT, CLEARANCE_MARGIN))
+            virtual_canvas.blit(header_surf, (PADDING_LEFT, HEADER_ROW1_Y))
 
             # ONLINE / OFFLINE mark, opposite corner of the header (nothing until the
             # first check)
             if server.NETWORK_CHECKED.is_set():
                 net_online = server.NETWORK_ONLINE.is_set()
                 virtual_canvas.blit(NET_SURFS[net_online], NET_POS[net_online])
+
+            # PRINTS / UPLOADS marks: second status row, at the sides of the video
+            virtual_canvas.blit(
+                PRINT_MARK_SURFS[server.PRINT_SWITCH_ON.is_set()], PRINT_MARK_POS
+            )
+            upload_on = server.UPLOAD_SWITCH_ON.is_set()
+            virtual_canvas.blit(
+                UPLOAD_MARK_SURFS[upload_on], UPLOAD_MARK_POS[upload_on]
+            )
 
             # Draw Telemetry Panel (Knobs matched directly with index.html layouts)
             panel_y = TICKER_START_Y + TICKER_ITEM_H + CLEARANCE_MARGIN
@@ -768,13 +810,8 @@ try:
             # Draw Kiosk System Instructions Panel
             panel_y += len(KNOB_ROWS) * CLEARANCE_MARGIN + LINE_PADDING
 
-            pygame.draw.line(
-                virtual_canvas,
-                UI_GREEN,
-                (PADDING_LEFT, panel_y),
-                (PADDING_LEFT + VIDEO_RENDER_W, panel_y),
-                1,
-            )
+            # One divider line, not two: it stays where the second one was, so the
+            # instructions below it do not move.
             panel_y += LINE_PADDING
             pygame.draw.line(
                 virtual_canvas,
@@ -895,9 +932,9 @@ try:
                         NET_SURFS[net_online], NET_POS_LATEST[net_online]
                     )
 
-                if latest_qr_surface is not None:
+                qr_y = VIDEO_RECT.bottom + LATEST_QR_GAP
+                if latest_qr_surface is not None and upload_status != "OFF":
                     qr_x = (DISPLAY_W - LATEST_QR_PX) // 2
-                    qr_y = VIDEO_RECT.bottom + LATEST_QR_GAP
                     virtual_canvas.blit(latest_qr_surface, (qr_x, qr_y))
                     pygame.draw.rect(
                         virtual_canvas,

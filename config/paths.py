@@ -27,3 +27,5 @@ NAKED_ARCHIVE_DIR = os.path.join(ROOT_DIR, "naked_archive")
 PENDING_LEDGER_PATH = os.path.join(ROOT_DIR, "pending_uploads.txt")
 UNRESOLVED_LEDGER_PATH = os.path.join(ROOT_DIR, "unresolved_uploads.txt")
 FAULT_RECORD_PATH = os.path.join(ROOT_DIR, "last_fault.json")
+# The print and upload switches (F2) are remembered here.
+SWITCHES_PATH = os.path.join(ROOT_DIR, "job_switches.json")

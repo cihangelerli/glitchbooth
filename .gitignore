@@ -48,6 +48,7 @@ captures
 saved
 telemetry
 pending_uploads.txt
+job_switches.json
 captures_archive
 captures_naked
 naked_archive

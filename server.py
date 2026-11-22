@@ -26,6 +26,7 @@ from config.paths import (
     PENDING_LEDGER_PATH,
     ROOT_DIR,
     SAVED_DIR,
+    SWITCHES_PATH,
     UNRESOLVED_LEDGER_PATH,
 )
 
@@ -461,9 +462,11 @@ from state import (
     NETWORK_CHECKED,
     NETWORK_OFFLINE,
     NETWORK_ONLINE,
+    PRINT_SWITCH_ON,
     SHUTDOWN_EVENT,
     STATIC_MELT_GRAY_BUFFER,
     UI_DISPLAY_BUFFER,
+    UPLOAD_SWITCH_ON,
     cache_file_lock,
     cam_raw_lock,
     frame_lock,
@@ -576,6 +579,102 @@ def enqueue_print(ts, source, wait=0.0):
             _print_ids.discard(ts)
         return "busy"
     return "queued"
+
+
+# PRINT AND UPLOAD SWITCHES
+# ==================================================
+# Two independent on/off switches (state.PRINT_SWITCH_ON and state.UPLOAD_SWITCH_ON; an Event
+# that is set means ON). They are changed from the control page (/api/switch/<name>/<on|off>)
+# and remembered in job_switches.json.
+#   PRINT OFF:  a new capture is not printed (its screen goes straight on), and the prints that
+#               are still waiting in the queue are discarded. A print that has already started
+#               finishes, and a reprint asked for from the gallery still prints.
+#   UPLOAD OFF: nothing new is uploaded. The captures stay in the pending list exactly as when
+#               the booth is offline, and the receipt is printed without the QR code.
+# The ONLINE / OFFLINE mark has nothing to do with these switches.
+_SWITCHES = {"print": PRINT_SWITCH_ON, "upload": UPLOAD_SWITCH_ON}
+
+
+def job_switches():
+    return {name: event.is_set() for name, event in _SWITCHES.items()}
+
+
+def _save_job_switches():
+    atomic_write_bytes(
+        SWITCHES_PATH, json.dumps(job_switches()).encode("utf-8"), fsync=True
+    )
+
+
+def load_job_switches():
+    # Called once when the engine starts: the booth comes back in the state it was left in.
+    # A missing or unreadable file means both switches ON.
+    saved = {}
+    try:
+        with open(SWITCHES_PATH, "r", encoding="utf-8") as saved_file:
+            saved = json.load(saved_file)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as exc:
+        logger.warning(
+            "[SWITCH] %s cannot be read (%s); both switches are ON", SWITCHES_PATH, exc
+        )
+    if not isinstance(saved, dict):
+        saved = {}
+    for name, event in _SWITCHES.items():
+        if saved.get(name) is False:  # only an explicit false switches a job off
+            event.clear()
+        else:
+            event.set()
+    logger.info(
+        "[SWITCH] Print: %s, Upload: %s",
+        "ON" if PRINT_SWITCH_ON.is_set() else "OFF",
+        "ON" if UPLOAD_SWITCH_ON.is_set() else "OFF",
+    )
+
+
+def discard_queued_prints():
+    # Drops every print that is still waiting in the queue; the one being printed finishes.
+    dropped = []
+    while True:
+        try:
+            ts, source = print_queue.get_nowait()
+        except queue.Empty:
+            break
+        dropped.append((ts, source))
+        with _print_ids_lock:
+            _print_ids.discard(ts)
+        print_queue.task_done()
+    for ts, source in dropped:
+        if source == "capture":
+            # the screen of that capture must not wait for the print
+            session_update(ts, print_state="off")
+    if dropped:
+        logger.info("[SWITCH] %d queued print(s) discarded", len(dropped))
+    return len(dropped)
+
+
+def set_job_switch(name, on):
+    event = _SWITCHES[name]
+    changed = event.is_set() != on
+    if on:
+        event.set()
+    else:
+        event.clear()
+    if changed:
+        logger.info(
+            "[SWITCH] %s switched %s", name.capitalize(), "ON" if on else "OFF"
+        )
+        if name == "print" and not on:
+            discard_queued_prints()
+        try:
+            _save_job_switches()
+        except OSError as exc:
+            logger.error(
+                "[SWITCH] Could not save %s (%s); the switch works until a restart",
+                SWITCHES_PATH,
+                exc,
+            )
+    return job_switches()
 
 
 # UPLOAD LEDGER, ATOMIC FILE WRITES, UPLOAD RESULTS
@@ -1712,13 +1811,22 @@ def _store_capture(disk_id, color_mat, bw_mat, active_knobs, naked_mat):
     # failed, the colour photo is still registered and uploaded below; only the print fails.
     t_print = None
     try:
-        if bw_ok:
+        if not PRINT_SWITCH_ON.is_set():
+            # nothing is printed; the QR file is still made for the screens
+            queued = "off"
+            prepare_receipt_assets(disk_id)
+        elif bw_ok:
             prepare_receipt_assets(disk_id)
             queued = enqueue_print(disk_id, "capture", wait=5.0)
             t_print = since_capture()
         else:
             queued = "no black and white file"
-        if queued != "queued":
+        if queued == "off":
+            logger.info(
+                "[PRINTER] Print switch is OFF: session %s is not printed", disk_id
+            )
+            session_update(disk_id, print_state="off")
+        elif queued != "queued":
             logger.error(
                 "[PRINTER] Could not queue session %s for printing (%s)",
                 disk_id,
@@ -1743,8 +1851,14 @@ def _store_capture(disk_id, color_mat, bw_mat, active_knobs, naked_mat):
     t_ledger = since_capture()
 
     try:
-        upload_queue.put((disk_id, slug, recorded), block=False)
-        logger.info("[UPLOAD QUEUE] Session queued for upload: %s", disk_id)
+        if UPLOAD_SWITCH_ON.is_set():
+            upload_queue.put((disk_id, slug, recorded), block=False)
+            logger.info("[UPLOAD QUEUE] Session queued for upload: %s", disk_id)
+        else:  # it is in the pending list; the idle sync uploads it once switched ON
+            logger.info(
+                "[UPLOAD QUEUE] Upload switch is OFF: session %s stays pending", disk_id
+            )
+            session_update(disk_id, upload_status="OFF")
     except queue.Full:
         logger.warning(
             "[STATE ENGINE] Upload queue full; session %s waits for the idle sync.",
@@ -1928,6 +2042,8 @@ def print_booth_receipt(ts, offline_notice=False, on_cut=None):
         printer = None
         try:
             is_offline_capture = offline_notice
+            # upload OFF: no QR code on the receipt
+            qr_wanted = UPLOAD_SWITCH_ON.is_set()
 
             TARGET_WIDTH = RECEIPT_WIDTH_PX
             printer = File("/dev/usb/lp0")
@@ -1946,10 +2062,12 @@ def print_booth_receipt(ts, offline_notice=False, on_cut=None):
 
             # Ensure composite image is ready
             composite_path = os.path.join(CAPTURE_DIR, f"{ts}_composite.png")
-            if not os.path.exists(composite_path):
+            if qr_wanted and not os.path.exists(composite_path):
                 composite_path = generate_composite_receipt_image(ts)
 
-            using_composite = bool(composite_path and os.path.exists(composite_path))
+            using_composite = qr_wanted and bool(
+                composite_path and os.path.exists(composite_path)
+            )
             target_image_path = (
                 composite_path if using_composite else f"{CAPTURE_DIR}/{ts}_bw.jpg"
             )
@@ -1969,7 +2087,7 @@ def print_booth_receipt(ts, offline_notice=False, on_cut=None):
                         dithered_img = resized_img.convert("1")
                     printer.image(dithered_img)
 
-                if not using_composite:
+                if qr_wanted and not using_composite:
                     # Explicit fallback notice printed directly on paper if composite failed
                     logger.warning(
                         "[PRINTER FALLBACK] Session %s printed without embedded QR.", ts
@@ -1979,7 +2097,10 @@ def print_booth_receipt(ts, offline_notice=False, on_cut=None):
             else:
                 logger.error("[PRINTER] No printable photo found for session %s", ts)
 
-            if is_offline_capture:
+            if not qr_wanted:
+                printer.text(" > Follow us on socials: @dirtcakestudio   \n")
+                printer.text(" > Follow us on socials: @glitchbooth.online   \n")
+            elif is_offline_capture:
                 printer.text(" > NETWORK OFFLINE // CACHED LOCALLY  \n")
                 printer.text(" > Upload link down. Capture is stored safely. \n")
                 printer.text(" > Sync will auto-resume when booth is online. \n")
@@ -2014,6 +2135,11 @@ def print_booth_receipt(ts, offline_notice=False, on_cut=None):
 
 
 def _run_print_job(ts, source):
+    if source == "capture" and not PRINT_SWITCH_ON.is_set():
+        # switched OFF while this print was waiting: its screen must not wait for it
+        session_update(ts, print_state="off")
+        return
+
     # A capture print uses the live network state for the receipt text; a reprint from the
     # gallery uses whether that capture is still waiting for its upload.
     offline = NETWORK_OFFLINE.is_set() if source == "capture" else ledger_contains(ts)
@@ -2312,6 +2438,8 @@ def _idle_sync_loop(http):
                     "[IDLE SYNC] IK_PRIVATE_KEY is not set: uploads are OFF, captures stay in the pending list",
                 )
                 continue
+            if not UPLOAD_SWITCH_ON.is_set():
+                continue  # the upload switch is OFF: the pending list waits
             if time.monotonic() < _auth_blocked_until:
                 continue
             if not _booth_idle_for_sync():
@@ -2443,6 +2571,9 @@ def _upload_queue_loop(http):
         handed_over = False
         try:
             ts, slug, recorded = hint
+            if not UPLOAD_SWITCH_ON.is_set():
+                # switched OFF while this hint waited; the ledger keeps the capture
+                continue
             entry = None
             if recorded:
                 entry = ledger_get(ts)
@@ -2774,6 +2905,7 @@ def background_loop():
                 finished = time_delta >= FLASH_DURATION and print_state in (
                     "done",
                     "failed",
+                    "off",
                 )
                 timed_out = time_delta >= PRINT_OVERLAY_TIMEOUT
 
@@ -3530,6 +3662,7 @@ def start_backend_engine(blocking=False):
         logger.exception("[LEDGER] Startup check failed")
 
     _load_previous_fault()
+    load_job_switches()
 
     worker_configs = [
         ("UploadWorker", upload_queue_worker),
@@ -3725,6 +3858,24 @@ def print_capture(session_id):
     )
 
 
+@app.route("/api/switch/<name>/<setting>", methods=["POST"])
+def api_switch(name, setting):
+    # Print and upload job switches (control page). Same answer style as the other routes.
+    if name not in _SWITCHES or setting not in ("on", "off"):
+        return (
+            jsonify({"status": "error", "message": "Unknown switch or setting."}),
+            400,
+        )
+    switches = set_job_switch(name, setting == "on")
+    return jsonify(
+        {
+            "status": "success",
+            "message": f"{name.capitalize()} is {setting.upper()}.",
+            **switches,
+        }
+    )
+
+
 @app.route("/delete_capture/<session_id>", methods=["POST"])
 def delete_capture(session_id):
     if not valid_capture_id(session_id):
@@ -3870,6 +4021,8 @@ def state():
             "frame_id": frame_id_now,
             "upload_status": current_upload_status,
             "print_state": current_print_state,
+            "print_on": PRINT_SWITCH_ON.is_set(),
+            "upload_on": UPLOAD_SWITCH_ON.is_set(),
             "notice": notice_now,
             "mode": mode_out,
             "shutdown_reason": power_action or "",

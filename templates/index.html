@@ -51,6 +51,18 @@
         font-size: 18px;
       }
 
+      /* PRINT / UPLOAD SWITCH MARKS: under the title, at the sides of the live view */
+      .jobs {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 12px;
+        font-size: 18px;
+        visibility: hidden; /* shown once the booth reports the switches */
+      }
+      .jobs .off {
+        color: #ff3c3c;
+      }
+
       /* LIVE FEED */
       #feed {
         display: block;
@@ -311,6 +323,9 @@
         .header {
           font-size: 16px;
         }
+        .jobs {
+          font-size: 16px;
+        }
       }
 
       /* ============================================================
@@ -363,6 +378,10 @@
   <body>
     <div class="wrap">
       <div class="header">> GLITCH BOOTH TERMINAL</div>
+      <div class="jobs">
+        <span id="jobPrint">PRINTS:ON</span>
+        <span id="jobUpload">UPLOADS:ON</span>
+      </div>
 
       <div class="feed-container">
         <img id="feed" src="/video_feed" draggable="false" />
@@ -431,6 +450,7 @@
       var stalledCount = 0;
       var updateTimer = null; /* Enforces a singleton execution chain pattern */
       var lastMode = null;
+      var lastPrintState = null;
 
       /* Recovery overlay helpers */
       function showRecoveryOverlay(message) {
@@ -590,6 +610,26 @@
                   }
                 }
 
+                /* PRINT / UPLOAD SWITCH MARKS and the states that follow from them */
+                lastPrintState = d.print_state;
+                var jobPrintEl = document.getElementById("jobPrint");
+                var jobUploadEl = document.getElementById("jobUpload");
+                if (
+                  jobPrintEl &&
+                  jobUploadEl &&
+                  typeof d.print_on === "boolean" &&
+                  typeof d.upload_on === "boolean"
+                ) {
+                  jobPrintEl.textContent = "PRINTS:" + (d.print_on ? "ON" : "OFF");
+                  jobPrintEl.className = d.print_on ? "" : "off";
+                  jobUploadEl.textContent =
+                    "UPLOADS:" + (d.upload_on ? "ON" : "OFF");
+                  jobUploadEl.className = d.upload_on ? "" : "off";
+                  jobPrintEl.parentNode.style.visibility = "visible";
+                }
+                /* no QR guide on the live feed while uploads are OFF (the receipt has no QR) */
+                var qrShow = d.upload_on === false ? "none" : "flex";
+
                 var validCorners = [
                   "bottom-center",
                   "bottom-middle",
@@ -620,7 +660,11 @@
                     flashEl.style.display = "block";
                     setTimeout(function () {
                       flashEl.style.display = "none";
-                      if (feedOverlay && d.mode === "countdown") {
+                      if (
+                        feedOverlay &&
+                        d.mode === "countdown" &&
+                        lastPrintState !== "off"
+                      ) {
                         feedOverlay.style.display = "block";
                       }
                     }, 300);
@@ -633,7 +677,7 @@
                   if (feedOverlay) feedOverlay.style.display = "none";
                   if (qrOverlay)
                     qrOverlay.style.display =
-                      "flex"; /* QR guide visible on live feed */
+                      qrShow; /* QR guide visible on live feed (not while uploads are OFF) */
                   if (cornerCd) {
                     var corner =
                       validCorners.indexOf(d.countdown_corner) !== -1
@@ -657,9 +701,13 @@
                       flashEl.style.display = "none";
                     }
                     if (feedOverlay) {
-                      feedOverlay.style.display = "block";
-                      num.innerHTML = "PRINTING";
-                      status.innerHTML = "SPOOLING TO PRINTER";
+                      if (d.print_state === "off") {
+                        feedOverlay.style.display = "none"; /* print switch OFF: nothing is printed */
+                      } else {
+                        feedOverlay.style.display = "block";
+                        num.innerHTML = "PRINTING";
+                        status.innerHTML = "SPOOLING TO PRINTER";
+                      }
                     }
                   }
                 } else if (d.mode === "latest") {
@@ -677,7 +725,7 @@
                   if (feedOverlay) feedOverlay.style.display = "none";
                   if (qrOverlay)
                     qrOverlay.style.display =
-                      "flex"; /* QR guide visible on live feed */
+                      qrShow; /* QR guide visible on live feed (not while uploads are OFF) */
                 }
 
                 lastMode = d.mode;

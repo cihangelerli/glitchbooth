@@ -360,6 +360,37 @@
         </div>
       </div>
 
+      <!-- PRINT & UPLOAD JOB SWITCHES -->
+      <div class="card">
+        <div class="card-title">PRINT & UPLOAD JOBS</div>
+        <div class="stat-grid">
+          <div class="stat-item">
+            <span class="stat-label">PRINTING</span>
+            <span class="stat-value" id="job-print">...</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">UPLOADING</span>
+            <span class="stat-value" id="job-upload">...</span>
+          </div>
+        </div>
+        <div class="button-stack">
+          <button
+            class="button btn-secondary"
+            id="job-print-btn"
+            onclick="askJobSwitch('print')"
+          >
+            PRINTING
+          </button>
+          <button
+            class="button btn-secondary"
+            id="job-upload-btn"
+            onclick="askJobSwitch('upload')"
+          >
+            UPLOADING
+          </button>
+        </div>
+      </div>
+
       <!-- POWER & REBOOT CONTROLS -->
       <div class="card">
         <div class="card-title">HARDWARE & POWER MANAGEMENT</div>
@@ -464,6 +495,26 @@
       </div>
     </div>
 
+    <!-- MODAL: PRINT / UPLOAD SWITCH -->
+    <div class="overlay" id="jobModal">
+      <div class="overlay-content">
+        <h2 id="jobTitle">...</h2>
+        <p id="jobText">...</p>
+        <div class="overlay-buttons">
+          <button class="button btn-secondary" onclick="closeDialog('jobModal')">
+            CANCEL
+          </button>
+          <button
+            class="button reboot-confirm"
+            id="jobConfirm"
+            onclick="confirmJobSwitch()"
+          >
+            CONFIRM
+          </button>
+        </div>
+      </div>
+    </div>
+
     <script>
       // --- MODAL CONTROLS ---
       function openDialog(id) {
@@ -514,10 +565,74 @@
                   : "--";
               document.getElementById("val-mem").innerText =
                 data.memory_rss_mb > 0 ? data.memory_rss_mb + " MB" : "--";
+              if (typeof data.print_on === "boolean") jobState.print = data.print_on;
+              if (typeof data.upload_on === "boolean") jobState.upload = data.upload_on;
+              showJobs();
             } catch (e) {}
           }
         };
         xhr.send();
+      }
+
+      // --- PRINT / UPLOAD SWITCHES ---
+      var jobState = { print: null, upload: null };
+      var jobPending = null;
+      var jobWords = { print: "PRINTING", upload: "UPLOADING" };
+      var jobMessages = {
+        print: {
+          off: "New captures will not be printed, and prints still waiting in the queue are dropped. A print that has already started finishes. Reprints from the gallery still print.",
+          on: "New captures will be printed again.",
+        },
+        upload: {
+          off: "New captures will not be uploaded; they stay in the pending list and nothing is lost. Receipts are printed without the QR code. Pending captures upload when you turn it on again.",
+          on: "Uploading resumes: pending captures upload in the background, and receipts carry the QR code again.",
+        },
+      };
+
+      function showJobs() {
+        ["print", "upload"].forEach(function (name) {
+          var on = jobState[name];
+          var label = document.getElementById("job-" + name);
+          var btn = document.getElementById("job-" + name + "-btn");
+          if (on === null || !label || !btn) return;
+          label.innerText = on ? "ON" : "OFF";
+          label.className = "stat-value" + (on ? "" : " bad");
+          btn.innerText = "TURN " + jobWords[name] + (on ? " OFF" : " ON");
+        });
+      }
+
+      function askJobSwitch(name) {
+        if (jobState[name] === null) return;
+        var turnOn = !jobState[name];
+        jobPending = { name: name, on: turnOn };
+        document.getElementById("jobTitle").innerText =
+          "TURN " + jobWords[name] + (turnOn ? " ON?" : " OFF?");
+        document.getElementById("jobText").innerText =
+          jobMessages[name][turnOn ? "on" : "off"];
+        openDialog("jobModal");
+      }
+
+      function confirmJobSwitch() {
+        if (!jobPending) return;
+        var pending = jobPending;
+        sendPost(
+          "/api/switch/" + pending.name + "/" + (pending.on ? "on" : "off"),
+          function (text) {
+            try {
+              var d = JSON.parse(text);
+              if (typeof d.print === "boolean") jobState.print = d.print;
+              if (typeof d.upload === "boolean") jobState.upload = d.upload;
+            } catch (e) {}
+            showJobs();
+            closeDialog("jobModal");
+          },
+          function (status, text) {
+            document.getElementById("jobText").innerText = serverMessage(
+              text,
+              "The booth refused the command (HTTP " + status + ").",
+            );
+          },
+        );
       }
 
       // --- ACTION DISPATCHERS ---

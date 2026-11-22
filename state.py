@@ -117,6 +117,14 @@ NETWORK_OFFLINE = threading.Event()
 NETWORK_ONLINE = threading.Event()
 NETWORK_CHECKED = threading.Event()
 
+# The print and upload job switches (F2). An Event that is set means the job is ON; both start ON
+# and are changed with set() and clear() only, so they are never rebound. server.py restores the
+# last state from job_switches.json when the engine starts; the display and the web pages show them.
+PRINT_SWITCH_ON = threading.Event()
+UPLOAD_SWITCH_ON = threading.Event()
+PRINT_SWITCH_ON.set()
+UPLOAD_SWITCH_ON.set()
+
 # =========================================================================
 # 2. REBOUND WHILE THE BOOTH RUNS (use state.NAME, never `from state import NAME`)
 # =========================================================================

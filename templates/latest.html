@@ -175,6 +175,8 @@
                   qrImg.style.display = "inline";
                 } else if (data.upload_status === "FAILED") {
                   statusEl.innerHTML = "> CLOUD_UPLOAD_FAILED";
+                } else if (data.upload_status === "OFF") {
+                  statusEl.innerHTML = "> UPLOAD_OFF";
                 }
 
                 if (data.mode === "live") {
