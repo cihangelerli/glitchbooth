@@ -1,10 +1,10 @@
-"""Tuning: how the booth looks, feels and performs. ONE source of truth for every tunable.
+# Tuning: how the booth looks, feels and performs. ONE source of truth for every tunable.
 
-Plain values you edit in this file. Moved from server.py unchanged and in the same order.
-At the very end the startup check (the crash-limit tables and the two functions that apply
-them) runs, so every importer of this file always sees the final values. Values that .env
-controls are in config/settings.py.
-"""
+# Plain values you edit in this file. Moved from server.py unchanged and in the same order.
+# At the very end the startup check (the crash-limit tables and the two functions that apply
+# them) runs, so every importer of this file always sees the final values. Values that .env
+# controls are in config/settings.py.
+
 
 import logging
 
@@ -21,12 +21,24 @@ FLASH_COLOUR = (
     255,
 )  # (R, G, B) of the capture flash; the kiosk screen reads this too
 REVIEW_DIM_FACTOR = 0.4  # after the flash the frozen photo is shown at this brightness (0-1) during the countdown screen
-UI_GREEN = (0, 255, 0)  # (R, G, B) main terminal colour: text, borders, lines
+UI_GREEN = (0, 255, 0)  # (R, G, B) main terminal colour: text, borders, lines (#00ff00)
 UI_HIGHLIGHT = (209, 255, 201)  # a knob row that was just moved (#d1ffc9)
-UI_GLOW_DIM = (0, 80, 0)  # soft shadow behind a highlighted knob row
-UI_ALERT = (255, 60, 60)  # "HATA!" mark on a knob whose effect was switched off
-UI_NOTICE = (255, 90, 90)  # message box text and border (camera or print problem)
-UI_VIDEO_PLACEHOLDER = (20, 20, 25)  # video area while no camera frame has arrived
+UI_GLOW_DIM = (0, 80, 0)  # soft shadow behind a highlighted knob row (#005000)
+UI_ALERT = (
+    255,
+    60,
+    60,
+)  # "HATA!" mark on a knob whose effect was switched off (#ff3c3c)
+UI_NOTICE = (
+    255,
+    90,
+    90,
+)  # message box text and border (camera or print problem) (#ff5a5a)
+UI_VIDEO_PLACEHOLDER = (
+    20,
+    20,
+    25,
+)  # video area while no camera frame has arrived (#141419)
 UI_KNOB_HIGHLIGHT_SECONDS = 0.2  # how long a moved knob row stays highlighted
 
 # The pose countdown: the ONE place its length is set. The capture flow, the digits on the
@@ -65,6 +77,7 @@ CRT_GREEN_GLOW = 0.07
 FRAME_H = 480
 FRAME_W = 640
 
+
 # SCALABLE GLITCH MATRIX CONSTANTS
 # ==============================================================================
 
@@ -75,13 +88,21 @@ FRAME_W = 640
 # An effect that is not attached to any knob is skipped and costs nothing.
 # The CRT scanline overlay always runs last and is not part of this list.
 EFFECT_ORDER = [
+    "scanline_ridge",
     "pixellation",
+    "vertical_roll",
     "signal_drift",
+    "fisheye",
+    "contour_ripple",
     "melt",
     "data_mosh",
     "packet_corruption",
+    "block_shuffle",
+    "jpeg_crush",
     "ascii_matrix",
+    "bitwise_databend",
     "posterize",
+    "chroma_bleed",
     "chroma_shift",
     "slice_glitch",
 ]
@@ -90,40 +111,83 @@ EFFECT_ORDER = [
 # effects are secondary and react to the same knob without appearing in the UI.
 KNOB_ATTACHMENTS = {
     0: ["ascii_matrix"],
-    1: ["signal_drift"],
+    1: ["signal_drift", "contour_ripple", "fisheye", "vertical_roll"],
     2: ["posterize"],
-    3: ["pixellation"],
-    4: ["melt", "data_mosh"],
-    5: ["chroma_shift", "slice_glitch", "packet_corruption"],
+    3: ["scanline_ridge"],
+    4: ["pixellation", "melt", "data_mosh"],
+    5: [
+        "chroma_shift",
+        "slice_glitch",
+        "packet_corruption",
+        "block_shuffle",
+        "chroma_bleed",
+        "bitwise_databend",
+    ],
 }
+
+# NOT HOOKED: "jpeg_crush"
+# ACTIVE OVERLAYS: "crt"
+# INACTIVE OVERLAYS: "moire_overlay"
 
 # Optional range of the knob in which an effect works, as fractions of the knob travel.
 # Inside its window the effect sees the full 0-1023 range; outside it is off.
 # Example: {"chroma_shift": (0.0, 0.7), "packet_corruption": (0.35, 1.0)}
 EFFECT_KNOB_WINDOW = {
-    "chroma_shift": (0.20, 1.0),
+    # chroma effects
+    "chroma_shift": (0.2, 1.0),
+    "chroma_bleed": (0.5, 1.0),
     "slice_glitch": (0.0, 1.0),
-    "packet_corruption": (0.0, 1.0),
+    "packet_corruption": (0.1, 1.0),
+    "block_shuffle": (0.7, 1.0),
+    "bitwise_databend": (0.9, 1.0),
+    # signal manipulation effects
+    "signal_drift": (0.0, 0.8),
+    "contour_ripple": (0.8, 1.0),
+    "fisheye": (0.7, 1.0),
+    "vertical_roll": (0.9, 1.0),
+    # pixellation and data mosh effects
+    "pixellation": (0.0, 1.0),
+    "melt": (0.35, 1.0),
+    "data_mosh": (0.2, 1.0),
 }
 
-# Cost weights follow effects when they move between knobs.
+# Cost weights follow effects when they move between knobs. now it is mostly guess work, needs performance references.
 EFFECT_COST_WEIGHT = {
     "ascii_matrix": 0.10,
     "signal_drift": 0.07,
-    "data_mosh": 0.27,
+    "vertical_roll": 0.02,
+    "data_mosh": 0.15,
     "pixellation": 0.07,
-    "melt": 0.27,
+    "melt": 0.20,
     "chroma_shift": 0.05,
     "slice_glitch": 0.02,
     "packet_corruption": 0.0,
     "posterize": 0.15,
+    "scanline_ridge": 0.21,
+    "contour_ripple": 0.10,
+    "chroma_bleed": 0.06,
+    "fisheye": 0.08,
+    "block_shuffle": 0.06,
+    "jpeg_crush": 0.10,
+    "bitwise_databend": 0.05,
 }
 
-EFFECT_SKIP_DURING_WARMUP = ("data_mosh",)
+EFFECT_SKIP_DURING_WARMUP = (
+    "data_mosh",
+    "scanline_ridge",
+    "contour_ripple",
+    "melt",
+    "jpeg_crush",
+    "ascii_matrix",
+    "bitwise_databend",
+    "posterize",
+    "chroma_bleed",
+)
 
 EFFECT_LABELS = {
     "ascii_matrix": "ASCII Matrix",
     "signal_drift": "Signal Drift",
+    "vertical_roll": "Vertical Roll",
     "data_mosh": "Data Corruption",
     "pixellation": "Pixel Damage",
     "melt": "Data Melt",
@@ -131,6 +195,13 @@ EFFECT_LABELS = {
     "slice_glitch": "Slice Glitch",
     "packet_corruption": "Packet Corruption",
     "posterize": "Posterize",
+    "scanline_ridge": "Scanline Ridge",
+    "contour_ripple": "Contour Ripple",
+    "chroma_bleed": "Chroma Bleed",
+    "fisheye": "Fisheye",
+    "block_shuffle": "Block Shuffle",
+    "jpeg_crush": "JPEG Crush",
+    "bitwise_databend": "Bitwise Databend",
 }
 KNOB_EMPTY_LABEL = "-"
 # The clean (unprocessed) frame is saved as <id>_clean.jpg and uploaded next to the processed
@@ -149,6 +220,7 @@ CAPTURE_JPEG_QUALITY = 90
 EFFECT_STATS_NAME = {
     "ascii_matrix": "ascii_matrix",
     "signal_drift": "signal_drift",
+    "vertical_roll": "vertical_roll",
     "data_mosh": "data_mosh",
     "pixellation": "pixel_damage",
     "melt": "melt",
@@ -156,7 +228,15 @@ EFFECT_STATS_NAME = {
     "slice_glitch": "slice_glitch",
     "packet_corruption": "packet_corruption",
     "posterize": "posterize",
+    "scanline_ridge": "scanline_ridge",
+    "contour_ripple": "contour_ripple",
+    "chroma_bleed": "chroma_bleed",
+    "fisheye": "fisheye",
+    "block_shuffle": "block_shuffle",
+    "jpeg_crush": "jpeg_crush",
+    "bitwise_databend": "bitwise_databend",
 }
+
 
 # EFFECT ACTIVITY: ONE DEFINITION OF "THIS EFFECT IS ACTING"
 # ------------------------------------------------------------------------------
@@ -170,17 +250,24 @@ PIXELLATION_ACTIVE_ABOVE = 0.0  # acts above this strength (0 = from knob 1)
 ASCII_ACTIVE_ABOVE = 0.02  # knob ~21
 MELT_ACTIVE_ABOVE = 0.03  # knob ~31
 CHROMA_ACTIVE_ABOVE = 0.05  # knob ~52
+RIPPLE_ACTIVE_ABOVE = 0.01
+RIDGE_ACTIVE_ABOVE = 0.01
+BLEED_ACTIVE_ABOVE = 0.01
+BLOCK_ACTIVE_ABOVE = 0.01
+BITWISE_ACTIVE_ABOVE = 0.01
+JPEG_ACTIVE_ABOVE = 0.01
+FISHEYE_ACTIVE_ABOVE = 0.01
 SLICE_ACTIVE_FROM_KNOB = 11  # first slice appears at this knob value (0-1023)
 DRIFT_AMOUNT_SCALE = 0.6  # sideways drift in px = strength * DRIFT_MAX_AMOUNT * this
 DRIFT_MIN_AMOUNT = (
     2  # smaller amounts round to a 0 px shift, so drift starts acting at this
 )
-# Signal Drift's vertical roll above this strength acts whatever the sideways amount is.
-DRIFT_ROLL_ABOVE = 0.85
+
 
 # Statistics count an effect only when it is acting AND its (windowed) knob is at least this,
 # so a knob resting at 1-10 (electrical noise) does not count Pixel Damage or Drift as used.
 EFFECT_STATS_MIN_KNOB = 11
+
 
 # NEON_PALETTES defined in native OpenCV BGR format: [Blue, Green, Red]
 # these palettes are shared by Melt and Posterize, CORRECT hexcodes should ALWAYS be here for reference.
@@ -207,7 +294,8 @@ NEON_PALETTES = np.array(
 )
 NEON_PALETTES_FLOAT = np.ascontiguousarray(NEON_PALETTES.astype(np.float32))
 
-# POSTERIZE TUNABLES (neon tone bands with glitchy outlines)
+
+# POSTERIZE TUNABLES
 # ==============================================================================
 # Posterize acts only while it is attached to a knob in KNOB_ATTACHMENTS (a knob can
 # drive several effects, for example 3: ["pixellation", "posterize"]).
@@ -256,7 +344,7 @@ POSTERIZE_JITTER_MAX_PX = (
 POSTERIZE_FLICKER_ENABLED = (
     True  # False = no flashing sections at all (the whole step is skipped)
 )
-POSTERIZE_FLICKER_PROB = 0.05  # share of outline sections that flash
+POSTERIZE_FLICKER_PROB = 0.03  # share of outline sections that flash
 # "neon" = each flashing section takes a random colour of the neon palette, "white" = white-hot
 POSTERIZE_FLICKER_COLOUR = "neon"
 # ASCII CLARITY: ONE DIAL for how readable Posterize stays while the ASCII effect is acting.
@@ -282,7 +370,7 @@ POSTERIZE_GLOW_CORE_LIFT = (
 )
 # Outline colour: "glow" = the brightest neon next to the border (often near-white), "white", "black" (ink)
 POSTERIZE_OUTLINE_STYLE = "black"
-POSTERIZE_OUTLINE_MID_FROM = 0.85  # strength from which outlines are MID px thick
+POSTERIZE_OUTLINE_MID_FROM = 0.98  # strength from which outlines are MID px thick
 POSTERIZE_OUTLINE_MAX_FROM = 0.99  # strength from which outlines are MAX px thick
 POSTERIZE_OUTLINE_MAX_PX = 1  # maximum outline thickness (min to mid to max)
 POSTERIZE_OUTLINE_MID_PX = 1  # mid-level outline thickness
@@ -290,7 +378,7 @@ POSTERIZE_OUTLINE_MIN_PX = 1  # minimum outline thickness
 POSTERIZE_SECTION_PX = (
     2  # size of the dropout / flicker sections (must divide 640 and 480)
 )
-POSTERIZE_FRAGMENT_FROM = 0.61  # strength from which fine detail starts to break apart
+POSTERIZE_FRAGMENT_FROM = 0.91  # strength from which fine detail starts to break apart
 POSTERIZE_FRAGMENT_AMOUNT = 1  # grey levels of break-up noise at full strength
 POSTERIZE_ROTATE_SECONDS = (
     7  # 0 = fixed colours; N = the colour assignment shifts every N seconds
@@ -320,10 +408,10 @@ POSTERIZE_KNOB_MODES = (
     (0.0, 0.45, "bands"),  # lowest zone
     (
         0.35,
-        0.75,
+        0.85,
         "gradient",
     ),  # middle zone (blended with the zone below where they overlap)
-    (0.75, 1.0, "thermal"),  # top zone
+    (0.80, 1.0, "thermal"),  # top zone
 )
 # The knob must move this far (share of the travel) before the mode selection follows, so a knob
 # resting on an edge does not flip the mode back and forth. 0 = off.
@@ -379,7 +467,7 @@ POSTERIZE_GLOW_KEEP_BLACKS = True  # no glow spill onto the untouched black area
 POSTERIZE_GLOW_FROM = 0.0  # strength (0-1) from which the glow appears
 
 
-# DATA MOSH AND PACKET CORRUPTION TUNABLES
+# DATA MOSH TUNABLES
 # ==============================================================================
 
 # --- Data Mosh -------------------------------------------------------------------
@@ -405,10 +493,32 @@ MOSH_BLEED_MAX = 0.23  # bleed mix = MAX * strength (0-1)
 MOSH_CELL_H = 16
 MOSH_CELL_W = 12
 
+# --- Feedback Echo inside Data Mosh (before the mosh; off until switched on) ---
+MOSH_ECHO_ENABLED = False
+MOSH_ECHO_MODE = "lighten"  # "lighten" = bright trails, the picture stays full; "average" = ghosts (the picture fades too)
+MOSH_ECHO_MAX = (
+    0.80  # share of the old echo carried into the next frame at full strength (0-0.95)
+)
+MOSH_ECHO_ZOOM = 0.004  # the echo grows by this share every frame (0 = stays in place)
+MOSH_ECHO_DRIFT_PX = (
+    1.0  # the echo slides this many half-resolution px per frame (0 = none)
+)
+MOSH_ECHO_NOISE_ENABLED = (
+    True  # zones of long and short trails; the slide direction wanders
+)
+MOSH_ECHO_NOISE_AMOUNT = (
+    0.7  # 0 = equally long trails everywhere; 1 = from no trail to full trails
+)
+MOSH_ECHO_NOISE_SIZE_PX = 120  # half-resolution px per zone
+MOSH_ECHO_NOISE_SPEED = 0.12  # noise cells per second
+
 # All Data Mosh tuning lives in this block. Nothing limits or resets these values;
 # only an unknown MOSH_BLEED_MODE name is reported at startup.
 
-# --- Corruption -------------------------------------------------------------------
+
+# CORRUPTION TUNABLES
+# ==============================================================================
+
 CORRUPTION_CELL_H = 12
 CORRUPTION_CELL_W = 16
 CORRUPTION_CLEAR_BELOW = 0.01  # below this strength all damage is cleared
@@ -423,31 +533,337 @@ CORRUPTION_DECAY = 0.9  # energy multiplier per frame
 CORRUPTION_CLEAR_ENERGY = 0.005  # damage at or below this energy disappears
 CORRUPTION_BLEND_BELOW = 0.95  # below this energy the damage is blended, not solid
 
-# --- Signal Drift -------------------------------------------------------------------
-DRIFT_MAX_AMOUNT = 60  # [320x240: 30] [480x360: 45] [640x480: 60]
-DRIFT_SEAM_FRACTION = (
-    0.04  # thickness of the black seam at the vertical roll (share of the frame height)
-)
+
+# SIGNAL DRIFT TUNABLES
+# ==============================================================================
+
+DRIFT_MAX_AMOUNT = 70  # [320x240: 30] [480x360: 45] [640x480: 60]
 DRIFT_WAVE_PER_ROW = (
     0.05  # radians per picture row: the wave is about 2*pi/this = 126 rows long
 )
 DRIFT_WAVE_SPEED = 0.15  # radians per second: one wave cycle in about 42 s
-DRIFT_ROLL_MAX_FRACTION = (
-    0.5  # the vertical roll scrolls at most this share of the height (0-0.5)
+
+# Signal Drift noise mutation: a smooth, slowly moving noise bends the sine wave and decides,
+# zone by zone, how much of the wave is bent. Off = the plain sine wave as before.
+DRIFT_MUTATION_ENABLED = True
+DRIFT_MUTATION_MAX = (
+    1.0  # most the noise can take over the wave (0 = none, 1 = fully noise)
+)
+DRIFT_MUTATION_FULL_AT = 0.6  # knob strength (0-1) where the mutation reaches that maximum; below it grows from 0
+DRIFT_SHAPE_AMOUNT = 1.0  # how far the shape noise bends the wave (1 = as far as the wave reaches; more is cut off there)
+DRIFT_SHAPE_ROWS = 28  # size of one bend in picture rows, smaller = busier [320x240: 14] [480x360: 21] [640x480: 28]
+DRIFT_SHAPE_SPEED = 0.37  # how fast the bends change, noise cells per second (about 4 s per visible change)
+DRIFT_STRENGTH_CONTRAST = 1.0  # 0 = every part of the picture mutates equally, 1 = full range from calm to wild zones
+DRIFT_STRENGTH_ROWS = 110  # size of one calm / wild zone in rows [320x240: 55] [480x360: 82] [640x480: 110]
+DRIFT_STRENGTH_SPEED = 0.11  # how fast the zones change, noise cells per second (about 16 s per visible change)
+
+
+# VERTICAL ROLL TUNABLES
+# ==============================================================================
+
+ROLL_ABOVE = 0.0  # active from the start of its window (0.9 on knob 1)
+ROLL_MAX_FRACTION = 0.5  # scroll at most half the screen height
+ROLL_SEAM_FRACTION = 0.04  # thickness of the black seam bar
+
+# Backward-compatibility aliases (so server.py continues to run untouched)
+DRIFT_ROLL_ABOVE = ROLL_ABOVE
+DRIFT_ROLL_MAX_FRACTION = ROLL_MAX_FRACTION
+DRIFT_SEAM_FRACTION = ROLL_SEAM_FRACTION
+
+
+# NOISE (the shared module core/noise.py) AND THE NEW EFFECTS
+# ==============================================================================
+# Noise = smooth, slowly moving random curves. Every effect that uses it has its own switch;
+# NOISE_ENABLED is the master switch (False = every effect behaves as it does without noise).
+# The new effects keep a plain look when their noise is off; the existing effects look exactly as
+# before (Signal Drift has its own DRIFT_MUTATION_ENABLED switch and does not use this module yet).
+NOISE_ENABLED = True
+# Tables: each effect reads its own table of random directions (its own random pattern), so
+# effects change smoothly but not in step. To make effects move together, share a table:
+NOISE_SHARE_ALL = False  # True = every effect reads one shared table
+NOISE_TABLE_GROUPS = {}  # e.g. {"scanline_ridge": "a", "chroma_bleed": "a"}: same name = same table
+NOISE_SEED = None  # None = a new random pattern at every start; a number = the same pattern every start
+
+# --- Noise in existing effects (all off until you switch them on) -------------------
+# Chroma Shift: the red-channel shift varies from row to row (fringes of changing width).
+CHROMA_NOISE_ENABLED = True
+CHROMA_NOISE_AMOUNT = (
+    0.6  # 0 = every row shifts the same; 1 = rows range from 0 to 2x the shift
+)
+CHROMA_NOISE_ROWS = (
+    60  # picture rows per noise cell (bigger = smoother bands)  [320x240: 30]
+)
+CHROMA_NOISE_SPEED = 0.12  # noise cells per second
+# Posterize: the tone borders flow slowly (grey levels are added to / taken from the tones).
+POSTERIZE_NOISE_ENABLED = False
+POSTERIZE_NOISE_AMOUNT = 22  # grey levels of shift at full strength (0 = none)
+POSTERIZE_NOISE_SIZE_PX = 60  # size of one flow cell in half-resolution pixels
+POSTERIZE_NOISE_SPEED = 0.10  # noise cells per second
+# Data Mosh: sensitivity zones; some areas mosh easily and others hardly, and the zones drift.
+MOSH_NOISE_ENABLED = False
+MOSH_NOISE_AMOUNT = 0.6  # 0 = same threshold everywhere; 1 = from 0 to 2x the threshold
+MOSH_NOISE_SIZE_CELLS = 6  # mosh cells per noise cell
+MOSH_NOISE_SPEED = 0.10  # noise cells per second
+
+
+# SCANLINE RIDGE TUNABLES
+# ==============================================================================
+
+RIDGE_LINE_SPACING = 7  # rows between lines [320x240: 5] [480x360: 7] [640x480: 9]
+RIDGE_LINE_THICKNESS = 2  # line width in px [320x240: 1]
+RIDGE_SAMPLE_STEP_PX = 3  # a line point every N px (bigger = faster, more angular)
+RIDGE_ANTIALIAS = False  # True = smooth line edges, about twice the drawing time
+RIDGE_HEIGHT = 0.12  # tallest ridge at full knob, as a share of the picture height
+RIDGE_PHOTO_FADE_FROM = 0.05  # knob strength where the photo starts to fade ...
+RIDGE_PHOTO_FADE_TO = 0.25  # ... and where it is gone (pure lines above this)
+RIDGE_LINES_FULL_AT = 0.20  # knob strength where the lines reach full brightness
+RIDGE_COLOUR_SOURCE = "palette"  # the mode used when RIDGE_MODE_SOURCE = "fixed": "stops" = RIDGE_COLOUR_STOPS, "palette" = the booth neon palette, "image" = the picture's own colours
+RIDGE_COLOUR_STOPS = (  # (B, G, R) from dark to bright tones
+    (80, 10, 30),
+    (230, 40, 110),
+    (255, 60, 220),
+    (255, 170, 255),
+    (255, 245, 255),
+)
+RIDGE_GLOW_GAIN = 0.005  # halo brightness (0 = no glow)
+RIDGE_GLOW_RADIUS_PX = 0  # halo size
+RIDGE_NOISE_ENABLED = True
+RIDGE_NOISE_CONTRAST = (
+    0.8  # 0 = every line equally tall; 1 = from flat to full-height lines
+)
+RIDGE_NOISE_ZONE_LINES = 10  # lines per calm / wild zone
+RIDGE_NOISE_ZONE_SPEED = 0.08  # noise cells per second (zones change over ~12 s)
+RIDGE_NOISE_BEND_PX = (
+    10  # sideways-uneven wobble along each line, in px of height (0 = none)
+)
+RIDGE_NOISE_BEND_SIZE_PX = 70  # px along the line per wobble
+RIDGE_NOISE_BEND_SPEED = 0.25  # noise cells per second
+
+# --- Scanline Ridge: the booth-palette colours rotate (palette colour source only) (added in NZ3) ---
+RIDGE_ROTATE_SECONDS = 6  # 0 = fixed colours; N = the colours shift every N seconds
+# What chooses the line colour mode (like POSTERIZE_MODE_SOURCE):
+#   "knob"  = the position of the ridge knob (RIDGE_KNOB_MODES below)
+#   "fixed" = always RIDGE_COLOUR_SOURCE
+RIDGE_MODE_SOURCE = "knob"
+# Mode by knob position: (lower edge, upper edge, mode), edges as a share of the knob travel
+# (0.0 = knob fully down, 1.0 = fully up). Where the ranges of two entries OVERLAP the two modes
+# are blended across the overlap; where they only touch the mode changes at once. A mode can be
+# "stops", "palette" or "image", or two joined by "+" (shown mixed by RIDGE_OVERLAY_MIX), for
+# example "image+palette". A gap between entries: the nearest edge decides.
+RIDGE_KNOB_MODES = (
+    (0.0, 0.65, "image"),
+    (0.55, 0.85, "image+palette"),
+    (0.80, 0.90, "palette"),
+    (0.85, 1.0, "stops"),
+)
+# The knob must move this far (share of the travel) before the mode selection follows, so a knob
+# resting on an edge does not flip the mode back and forth. 0 = off.
+RIDGE_KNOB_MODE_HYSTERESIS = 0.01
+RIDGE_OVERLAY_MIX = 0.4  # share of the 2nd mode in an "a+b" overlay (0-1)
+# "image" mode: "row" = each line carries the colours of its own picture row (the picture stays
+# recognizable); "drawn" = the colour of the picture where the line is drawn
+RIDGE_IMAGE_COLOUR_AT = "row"
+RIDGE_IMAGE_GAIN = (
+    1.0  # brightness of the picture's colours (above 1 washes light areas out to white)
+)
+RIDGE_IMAGE_SATURATION = (
+    1.4  # colour strength of the picture's colours (1 = as in the picture)
 )
 
-# --- Pixellation -------------------------------------------------------------------
+
+# CONTOUR RIPPLE TUNABLES
+# ==============================================================================
+
+RIPPLE_MAX_SHIFT_PX = (
+    36  # sideways push at full knob [320x240: 18] [480x360: 27] [640x480: 36]
+)
+RIPPLE_CYCLES = 3.0  # ripples across the full brightness range
+RIPPLE_SPEED = 0.8  # radians per second the ripples crawl (0 = still)
+RIPPLE_TONE_BLUR_PX = (
+    2.0  # smoothing of the brightness the ripples follow (quarter-resolution px)
+)
+RIPPLE_NOISE_ENABLED = True
+RIPPLE_NOISE_AMOUNT = (
+    0.8  # 0 = same push everywhere; 1 = calm zones with no push at all
+)
+RIPPLE_NOISE_SIZE_PX = 170  # picture px per calm / wild zone
+RIPPLE_NOISE_SPEED = 0.10  # noise cells per second
+
+
+# CHROMA BLEED TUNABLES
+# ==============================================================================
+
+BLEED_MAX_PX = 40  # smear length at full knob [320x240: 20] [480x360: 30] [640x480: 40]
+BLEED_LAG_PX = 14  # how far the colour trails the picture at full knob [320x240: 7]
+BLEED_NOISE_ENABLED = True
+BLEED_NOISE_AMOUNT = (
+    0.8  # 0 = every row lags the same; above 1 some rows lag the other way
+)
+BLEED_NOISE_ROWS = 40  # picture rows per noise cell
+BLEED_NOISE_SPEED = 0.20  # noise cells per second
+
+# --- three looks, each with its own switch (all can be on together) ---
+BLEED_LONG_ENABLED = (
+    True  # A: a much longer smear and lag (colour spills far past the edges)
+)
+BLEED_LONG_SMEAR_PX = (
+    160  # A: smear length at full knob (replaces BLEED_MAX_PX while A is on)
+)
+BLEED_LONG_LAG_PX = (
+    50  # A: how far the colour trails at full knob (replaces BLEED_LAG_PX)
+)
+BLEED_SATURATION = 1.5  # more colour for every look (1 = unchanged)
+BLEED_TRAIL_ENABLED = (
+    True  # B: the colour follows from older frames (trails behind movement)
+)
+BLEED_TRAIL_DECAY = 0.88  # B: memory at full knob (0-0.99); higher = longer trails
+BLEED_SLABS_ENABLED = True  # C: the colour is held sideways in blocks of random length
+BLEED_SLAB_LENGTH_PX = 70  # C: average slab length in px
+BLEED_SLAB_ROWS_PX = 6  # C: rows per slab band
+BLEED_SLAB_REFRESH_FRAMES = (
+    6  # C: the slabs are redrawn every N frames (1 = every frame)
+)
+
+
+# MOIRE OVERLAY TUNABLES
+# ==============================================================================
+
+MOIRE_ENABLED = False
+MOIRE_STRENGTH = 0.005  # how dark the grid gaps are (0-1)
+MOIRE_PERIOD_PX = (
+    16.0  # distance between grid dots [320x240: 2] [480x360: 3] [640x480: 4]
+)
+MOIRE_ANGLE_DEG = 3.0  # middle angle between the two grids (small = wide moire bands)
+MOIRE_ANGLE_SPAN_DEG = 2.0  # the angle moves this far either way of the middle
+MOIRE_ANGLE_SPEED = 0.08  # noise cells per second (how fast the bands move)
+MOIRE_STEPS = 12  # prepared angles (more = smoother movement, about 0.3 MiB each)
+MOIRE_NOISE_ENABLED = True  # False = the angle stays at the middle (still bands)
+MOIRE_KEEP_BRIGHTNESS = True  # lift the picture so the grid does not darken it overall
+
+MOIRE_SOFT_ENABLED = False  # the original soft dot grids (MOIRE_STRENGTH, MOIRE_PERIOD_PX): very faint bands
+MOIRE_LINES_ENABLED = True  # A: two line grids a few degrees apart
+MOIRE_LINES_MODE = "bands"  # A: "bands" = the bands drawn directly + fine lines (gentle); "hard" = hard dark grids (strong)
+MOIRE_LINES_PERIOD_PX = 4.0  # A: distance between lines [320x240: 2] [640x480: 4]
+MOIRE_LINES_STRENGTH = 0.005  # A "hard": how dark the lines are (0-1)
+MOIRE_BANDS_STRENGTH = 0.005  # A "bands": depth of the moire bands (0-1)
+MOIRE_BANDS_LINE_STRENGTH = 0.05  # A "bands": how dark the fine lines are (0-1)
+MOIRE_RGB_ENABLED = (
+    False  # B: hard red / green / blue dots, two grids (coloured moire; busy)
+)
+MOIRE_RGB_STRENGTH = 0.15  # B: how dark the gaps are (0-1)
+MOIRE_RGB_PIXEL_PX = 3.0  # B: width of one red-green-blue triple
+MOIRE_RGB_ROW_PX = 3.0  # B: distance between dot rows
+MOIRE_RESAMPLE_ENABLED = (
+    False  # C: fine lines, then a slight rotation without smoothing
+)
+MOIRE_RESAMPLE_PERIOD_PX = 3.0  # C: distance between the fine lines
+MOIRE_RESAMPLE_STRENGTH = 0.6  # C: how dark the fine lines are (0-1)
+MOIRE_RESAMPLE_ANGLE_DEG = 2.0  # C: rotation of the picture
+MOIRE_RESAMPLE_ANGLE_SPAN_DEG = (
+    0.8  # C: the rotation drifts this far either way (with noise on)
+)
+MOIRE_RESAMPLE_SCALE = 0.97  # C: scale of the picture (below 1 = slightly smaller)
+
+
+# BLOCK SHUFFLE TUNABLES
+# ==============================================================================
+
+BLOCK_TILE_SIZES = (
+    16,
+    32,
+    80,
+)  # px; each shuffle uses one of them. Every size must divide the frame width and height
+BLOCK_MAX_FRACTION = 0.5  # share of the tiles shuffled at full knob
+BLOCK_RADIUS_TILES = 2  # a tile may come from up to this many tiles away
+BLOCK_HOLD_MIN_FRAMES = 7  # a shuffle is held for this many frames at least ...
+BLOCK_HOLD_MAX_FRAMES = 15  # ... and at most this many (a stutter, not a flicker)
+BLOCK_CENTER_CALM = (
+    0.8  # 0 = the middle shuffles like the rest; 1 = the middle never shuffles
+)
+BLOCK_NOISE_ENABLED = True  # clusters of shuffled tiles that drift over the picture
+BLOCK_NOISE_AMOUNT = (
+    0.8  # 0 = tiles chosen evenly; 1 = from no tile to twice the chance
+)
+BLOCK_NOISE_SIZE_TILES = 5  # tiles per noise cell
+BLOCK_NOISE_SPEED = 0.05  # noise cells per second
+
+
+# JPEG CRUSH TUNABLES
+# ==============================================================================
+
+JPEG_QUALITY_START = (
+    70  # JPEG quality just above the start of the knob (1-100, lower = worse)
+)
+JPEG_QUALITY_END = 4  # JPEG quality at full knob
+JPEG_CURVE = (
+    0.6  # below 1 = the damage starts early on the knob; above 1 = it comes late
+)
+JPEG_CHROMA_FACTOR = 0.5  # colour quality as a share of the brightness quality (lower = colour bleeds more)
+JPEG_PASSES = 1  # 1-3: more passes = generational loss (each costs one JPEG round trip)
+JPEG_PASS_SHIFT_PX = 3  # shift between passes so the blocks do not line up
+JPEG_BLOCK_SCALE = (
+    1  # 1 = 8 px blocks; 2 = compress at half size (16 px blocks); 4 = 32 px blocks
+)
+JPEG_BYTE_FLIPS = (
+    0  # damaged bytes in the compressed data at full knob (0 = none; try 3-12)
+)
+JPEG_NOISE_ENABLED = True  # only zones that drift over the picture are crushed
+JPEG_NOISE_AMOUNT = 0.7  # 0 = the whole picture is crushed; 1 = only the wilder half
+JPEG_NOISE_SIZE_PX = 150  # picture px per zone
+JPEG_NOISE_SPEED = 0.10  # noise cells per second
+
+
+# BITWISE DATABEND TUNABLES
+# ==============================================================================
+# --- Bitwise Databend: the top bit planes are combined with a shifted copy of the picture ---
+
+BITWISE_MODE = "xor"  # "xor", "or" or "and"
+BITWISE_MAX_PLANES = (
+    4  # bit planes (of 8) combined at full knob; 1 plane at the start of the knob
+)
+BITWISE_CHANNEL_SHIFTS = (
+    (24, 0),
+    (-18, 12),
+    (0, -30),
+)  # (x, y) px of the shift of B, G, R at full knob
+BITWISE_NOISE_ENABLED = True  # only zones that drift over the picture are bent
+BITWISE_NOISE_AMOUNT = 0.7  # 0 = the whole picture is bent; 1 = only the wilder half
+BITWISE_NOISE_SIZE_PX = 140  # picture px per zone
+BITWISE_NOISE_SPEED = 0.10  # noise cells per second
+
+
+# FISHEYE TUNABLES
+# ==============================================================================
+
+FISHEYE_MAX = 0.45  # strength of the bulge at full knob (0 = none); the middle is magnified by 1 / (1 - this)
+FISHEYE_FALLOFF = 1.3  # bigger = a smaller, tighter bulge
+FISHEYE_CA = 0.012  # colour fringe towards the edges (0 = none; saves about 2 ms)
+FISHEYE_NOISE_ENABLED = True  # the bulge breathes and its centre wanders
+FISHEYE_NOISE_AMOUNT = 0.3  # how much the strength breathes (0 = not at all)
+FISHEYE_NOISE_CENTER_PX = 40  # how far the centre wanders
+FISHEYE_NOISE_SPEED = 0.15  # noise cells per second
+
+
+# PIXELLATION TUNABLES
+# ==============================================================================
+
 COMPRESSION_TILE_BASE = 4  # [320x240: 6 ] [480x360: 9 ] [640x480: 12]
 COMPRESSION_TILE_SCALE = 9  # [320x240: 3 ] [480x360: 4 ] [640x480: 6 ]
 
-# --- Chroma Shift -------------------------------------------------------------------
+
+# CHROMA SHIFT TUNABLES
+# ==============================================================================
+
 ANA_SHIFT_MAX = 48  # [320x240: 18] [480x360: 27] [640x480: 36]
 ANA_GHOST_OFFSET = 40  # [320x240: 20] [480x360: 30] [640x480: 40]
 CHROMA_GHOST_MIX = (
     0.20  # share of the shifted ghost copy blended over the picture (0-1)
 )
 
-# --- Slice Glitch -------------------------------------------------------------------
+
+# SLICE GLITCH TUNABLES
+# ==============================================================================
+
 SLICE_CLOCK_HZ = 15  # the slices are re-rolled on this clock ...
 SLICE_EVERY_N_STEPS = (
     3  # ... on every Nth step of it (15 / 3 = 5 new slice sets a second)
@@ -460,7 +876,10 @@ SLICE_MIN_H = 8  # [320x240: 4 ] [480x360: 6 ] [640x480: 8 ]
 SLICE_MAX_H = 36  # [320x240: 12] [480x360: 18] [640x480: 24]
 SLICE_MAX_SHIFT = 50  # [320x240: 15] [480x360: 23] [640x480: 30]
 
-# --- Melt -------------------------------------------------------------------
+
+# MELT TUNABLES
+# ==============================================================================
+
 MELT_CHUNK_ROWS = 4096  # drip-rows processed per chunk. Keeps temporaries in cache.
 # Tune 2048-16384 on the Pi; it only affects speed.
 
@@ -502,7 +921,9 @@ MELT_REROLL_HZ = 4  # the drip pattern is re-rolled this many times a second
 MELT_BOTTOM_MARGIN_PX = 4  # no drips start in the bottom rows
 
 
-# --- CRT SCANLINES -------------------------------------------------------------------
+# CRT SCANLINES OVERLAY TUNABLES
+# ==============================================================================
+
 CRT_SCANLINE_PERIOD = 8  # [320x240: 4 ] [480x360: 6 ] [640x480: 8 ]
 CRT_SCANLINE_THICKNESS = 4  # [320x240: 2 ] [480x360: 3 ] [640x480: 4 ]
 CRT_APERTURE_PERIOD = 6  # [320x240: 3 ] [480x360: 4 ] [640x480: 6 ]
@@ -511,7 +932,10 @@ PREVIEW_DOWNSCALE_WIDTH = (
     480  # [320x240: 240] [480x360: 320] [640x480: 480 or keep 240]
 )
 
-# --- ASCII grid -------------------------------------------------------------------
+
+# ASCII MATRIX - GRID TUNABLES
+# ==============================================================================
+
 ASCII_GRID_W = 80  # character columns
 ASCII_GRID_H = 60  # character rows
 ASCII_COLOUR = (
@@ -547,6 +971,7 @@ ASCII_CLAHE_TILES = (
     8,
 )  # the picture is split into this many tiles (across, down) for local contrast
 
+
 # STARTUP CHECK: VALUES THAT WOULD CRASH THE BOOTH
 # ==============================================================================
 # This is NOT a tuning range: it lists the smallest value each tunable can have before the
@@ -580,18 +1005,67 @@ _CRASH_LIMITS = {
     "SLICE_MAX_SHIFT": (1, "slice_glitch", False),
     "SLICE_EVERY_N_STEPS": (1, "slice_glitch", False),  # a modulo by it
     "MELT_SEED_STEP_MIN": (1, "melt", False),  # a modulo by it
-    "DRIFT_ROLL_MAX_FRACTION": (0, "signal_drift", False),
+    "ROLL_MAX_FRACTION": (0, "vertical_roll", False),
+    "DRIFT_SHAPE_ROWS": (0, "signal_drift", True),  # a division by it
+    "DRIFT_STRENGTH_ROWS": (0, "signal_drift", True),  # a division by it
+    "DRIFT_MUTATION_FULL_AT": (0, "signal_drift", True),  # a division by it
     "POSTERIZE_BANDS_LOW": (1, "posterize", False),
     "POSTERIZE_BANDS_HIGH": (1, "posterize", False),
+    "CHROMA_NOISE_ROWS": (0, "chroma_shift", True),  # a division by it
+    "POSTERIZE_NOISE_SIZE_PX": (0, "posterize", True),  # a division by it
+    "MOSH_NOISE_SIZE_CELLS": (0, "data_mosh", True),  # a division by it
+    "RIDGE_LINE_SPACING": (1, "scanline_ridge", False),  # a step of the line positions
+    "RIDGE_SAMPLE_STEP_PX": (1, "scanline_ridge", False),  # a step of the line points
+    "RIDGE_NOISE_ZONE_LINES": (0, "scanline_ridge", True),  # a division by it
+    "RIDGE_NOISE_BEND_SIZE_PX": (0, "scanline_ridge", True),  # a division by it
+    "RIDGE_LINES_FULL_AT": (0, "scanline_ridge", True),  # a division by it
+    "RIPPLE_NOISE_SIZE_PX": (0, "contour_ripple", True),  # a division by it
+    "BLEED_NOISE_ROWS": (0, "chroma_bleed", True),  # a division by it
+    "MOIRE_PERIOD_PX": (0, "moire_overlay", True),  # a division by it
+    "MOIRE_STEPS": (2, "moire_overlay", False),  # the angle stack needs 2 or more
+    "MOSH_ECHO_NOISE_SIZE_PX": (0, "data_mosh", True),  # a division by it
+    "BLOCK_NOISE_SIZE_TILES": (0, "block_shuffle", True),  # a division by it
+    "BLOCK_RADIUS_TILES": (0, "block_shuffle", False),  # a range of tiles
+    "BLOCK_HOLD_MIN_FRAMES": (1, "block_shuffle", False),  # a range of frames
+    "JPEG_NOISE_SIZE_PX": (0, "jpeg_crush", True),  # a division by it
+    "JPEG_BLOCK_SCALE": (1, "jpeg_crush", False),  # the picture is divided by it
+    "JPEG_PASSES": (1, "jpeg_crush", False),  # the number of JPEG round trips
+    "BITWISE_NOISE_SIZE_PX": (0, "bitwise_databend", True),  # a division by it
+    "BITWISE_MAX_PLANES": (1, "bitwise_databend", False),  # a count of bit planes
+    "BLEED_SLAB_LENGTH_PX": (0, "chroma_bleed", True),  # a division by it
+    "BLEED_SLAB_ROWS_PX": (
+        2,
+        "chroma_bleed",
+        False,
+    ),  # rows per slab band (half of it at half resolution)
+    "BLEED_SLAB_REFRESH_FRAMES": (
+        1,
+        "chroma_bleed",
+        False,
+    ),  # frames between two slab draws
+    "MOIRE_LINES_PERIOD_PX": (0, "moire_overlay", True),  # a division by it
+    "MOIRE_RGB_PIXEL_PX": (0, "moire_overlay", True),  # a division by it
+    "MOIRE_RGB_ROW_PX": (0, "moire_overlay", True),  # a division by it
+    "MOIRE_RESAMPLE_PERIOD_PX": (0, "moire_overlay", True),  # a division by it
+    "MOIRE_RESAMPLE_SCALE": (
+        0,
+        "moire_overlay",
+        True,
+    ),  # the picture would shrink to nothing
 }
 # The largest value a tunable can have before the booth crashes (same rule as above).
 _CRASH_LIMITS_MAX = {
-    "DRIFT_ROLL_MAX_FRACTION": (
+    "ROLL_MAX_FRACTION": (
         0.5,
-        "signal_drift",
+        "vertical_roll",
     ),  # the roll buffer holds half the height
+    "ROLL_ABOVE": (0.99, "vertical_roll"),
     "POSTERIZE_BANDS_LOW": (256, "posterize"),  # the tone table has 256 entries
     "POSTERIZE_BANDS_HIGH": (256, "posterize"),
+    "BITWISE_MAX_PLANES": (8, "bitwise_databend"),  # a picture has 8 bit planes
+    "JPEG_BLOCK_SCALE": (16, "jpeg_crush"),  # the picture would shrink to nothing
+    "JPEG_PASSES": (5, "jpeg_crush"),  # each pass is a JPEG round trip
+    "BLEED_TRAIL_DECAY": (0.99, "chroma_bleed"),  # at 1 the colour memory never updates
 }
 
 DISABLED_EFFECTS = set()
@@ -632,6 +1106,23 @@ def _apply_crash_limits():
             "POSTERIZE_SECTION_PX",
             sp,
             f"must divide {FRAME_W} and {FRAME_H}",
+        )
+    if "block_shuffle" not in DISABLED_EFFECTS and not (
+        len(BLOCK_TILE_SIZES) > 0
+        and all(
+            isinstance(s, int)
+            and not isinstance(s, bool)
+            and s > 0
+            and FRAME_W % s == 0
+            and FRAME_H % s == 0
+            for s in BLOCK_TILE_SIZES
+        )
+    ):
+        _disable_effect(
+            "block_shuffle",
+            "BLOCK_TILE_SIZES",
+            BLOCK_TILE_SIZES,
+            f"must be whole numbers that each divide {FRAME_W} and {FRAME_H}",
         )
     if "slice_glitch" not in DISABLED_EFFECTS and not (
         SLICE_MIN_H < SLICE_MAX_H < FRAME_H

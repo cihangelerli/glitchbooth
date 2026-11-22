@@ -8,19 +8,29 @@ buffers and tables. (Importing it imports every effect module.)
 import logging
 
 from core.effects.ascii_matrix import _acts_ascii_matrix, apply_ascii_matrix
+from core.effects.bitwise_databend import _acts_bitwise_databend, apply_bitwise_databend
+from core.effects.block_shuffle import _acts_block_shuffle, apply_block_shuffle
+from core.effects.chroma_bleed import _acts_chroma_bleed, apply_chroma_bleed
 from core.effects.chroma_shift import _acts_chroma_shift, apply_chroma_shift
+from core.effects.contour_ripple import _acts_contour_ripple, apply_contour_ripple
 from core.effects.crt import apply_crt_overlay
 from core.effects.data_mosh import _acts_data_mosh, apply_data_mosh
+from core.effects.fisheye import _acts_fisheye, apply_fisheye
+from core.effects.jpeg_crush import _acts_jpeg_crush, apply_jpeg_crush
 from core.effects.melt import _acts_melt, apply_melt
+from core.effects.moire_overlay import apply_moire_overlay
 from core.effects.packet_corruption import (
     _acts_packet_corruption,
     apply_packet_corruption,
 )
 from core.effects.pixellation import _acts_pixellation, apply_pixellation
 from core.effects.posterize import _acts_posterize, apply_posterize
+from core.effects.scanline_ridge import _acts_scanline_ridge, apply_scanline_ridge
 from core.effects.signal_drift import _acts_signal_drift, apply_signal_drift
 from core.effects.slice_glitch import _acts_slice_glitch, apply_slice_glitch
+from core.effects.vertical_roll import _acts_vertical_roll, apply_vertical_roll
 from core.scale import n
+
 # EFFECT_COST_WEIGHT, EFFECT_LABELS and EFFECT_STATS_NAME are also read by name from
 # globals() in _check_effect_tables(), so they must stay imported here.
 from tuning import (
@@ -61,8 +71,16 @@ _ACTING = {
     "slice_glitch": _acts_slice_glitch,
     "data_mosh": _acts_data_mosh,
     "signal_drift": _acts_signal_drift,
+    "vertical_roll": _acts_vertical_roll,
     "packet_corruption": _acts_packet_corruption,
     "posterize": _acts_posterize,
+    "scanline_ridge": _acts_scanline_ridge,
+    "contour_ripple": _acts_contour_ripple,
+    "chroma_bleed": _acts_chroma_bleed,
+    "fisheye": _acts_fisheye,
+    "block_shuffle": _acts_block_shuffle,
+    "jpeg_crush": _acts_jpeg_crush,
+    "bitwise_databend": _acts_bitwise_databend,
 }
 
 
@@ -81,11 +99,19 @@ EFFECT_HANDLERS = {
     "posterize": apply_posterize,
     "chroma_shift": apply_chroma_shift,
     "slice_glitch": apply_slice_glitch,
+    "vertical_roll": apply_vertical_roll,
     "signal_drift": apply_signal_drift,
     "melt": apply_melt,
     "data_mosh": apply_data_mosh,
     "packet_corruption": apply_packet_corruption,
     "ascii_matrix": apply_ascii_matrix,
+    "scanline_ridge": apply_scanline_ridge,
+    "contour_ripple": apply_contour_ripple,
+    "chroma_bleed": apply_chroma_bleed,
+    "fisheye": apply_fisheye,
+    "block_shuffle": apply_block_shuffle,
+    "jpeg_crush": apply_jpeg_crush,
+    "bitwise_databend": apply_bitwise_databend,
 }
 _EFFECT_PLAN = []
 _KNOB_LABELS = [KNOB_EMPTY_LABEL] * 6
@@ -297,4 +323,5 @@ def apply_glitch_pipeline(current_time, control_packet):
                     _windowed_raw(control_packet.knobs[knob], window),
                     current_time,
                 )
+    apply_moire_overlay(current_time)  # grid overlay, just before the CRT overlay
     apply_crt_overlay()
