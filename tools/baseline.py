@@ -9,6 +9,7 @@ One file, four subcommands:
 """
 
 import argparse
+import ast
 import difflib
 import hashlib
 import json
@@ -483,37 +484,178 @@ def _parse_warmup_out(text):
     return m.group(1) if m else None
 
 
+def _empty_value(value):
+    return value is None or value == "" or value == [] or value == {}
+
+
+def _dict_replacement_is_safe(field, old_value, new_value):
+    if not isinstance(old_value, dict) or not isinstance(new_value, dict):
+        return True, None
+    for key, new_item in new_value.items():
+        old_item = old_value.get(key)
+        if _empty_value(new_item) and (
+            old_item is not None and not _empty_value(old_item)
+        ):
+            return (
+                False,
+                f"{field}.{key}: refusing to replace "
+                f"{_ref_diff_value(old_item)} with null or empty",
+            )
+    return True, None
+
+
+def _ref_diff_value(value):
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, sort_keys=True, ensure_ascii=False)
+    return "<null>" if value is None else str(value)
+
+
+def _latest_passing_result(stage_id, mode):
+    result_dir = ROOT_DIR / "docs" / "stages"
+    matches = []
+    if not result_dir.exists():
+        return None
+    for path in result_dir.glob(".pi_result_*.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if (
+            data.get("passed") is True
+            and data.get("stage") == stage_id
+            and data.get("mode") == mode
+        ):
+            matches.append((path.stat().st_mtime_ns, path, data))
+    if not matches:
+        return None
+    _mtime, path, data = max(matches, key=lambda item: item[0])
+    return data.get("values", {}), f"latest passing pi-check result {path.name}"
+
+
+def _load_stage_before(stage_id, mode):
+    path = ROOT_DIR / "docs" / "stages" / f".before_{mode}.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"Could not read {path}: {exc}")
+        return None
+    if data.get("stage") != stage_id:
+        print(
+            f"Ref update refused: stage ID mismatch. "
+            f"Requested '{stage_id}', but {path.name} contains "
+            f"stage '{data.get('stage')}'."
+        )
+        return None
+    return data, f"{path.name} for stage {stage_id}"
+
+
+def _save_pi_result(stage_id, mode, passed, values):
+    path = (
+        ROOT_DIR
+        / "docs"
+        / "stages"
+        / f".pi_result_{mode}_{stage_id}.json"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {
+        "stage": stage_id,
+        "mode": mode,
+        "passed": passed,
+        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "values": values,
+    }
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 def cmd_ref(args):
     refs = _load_refs()
     if not args.update:
         print(json.dumps(refs, indent=2))
         return 0
 
-    mode = "sandbox" if args.sandbox else "pi"
-    t_hash = _tuning_hash()
-    with tempfile.TemporaryDirectory() as tmp:
-        work = _make_scratch_copy(tmp) if args.sandbox else ROOT_DIR
-        d_res = _run_sub([sys.executable, str(work / "tools" / "baseline.py"), "digest"], work)
-        l_res = _run_sub([sys.executable, str(work / "tools" / "baseline.py"), "ledger"], work)
-        w_res = _run_sub(
-            [sys.executable, str(work / "tools" / "baseline.py"), "ledger", "--warmup"],
-            work,
+    if not args.stage:
+        print(
+            "Ref update refused: a stage ID is required.\n"
+            "Usage: tools/baseline.py ref --update <ID> [--sandbox]"
         )
-    digest_val, dis_val, labels_val = _parse_digest_out(d_res.stdout)
-    ledger_val = _parse_ledger_out(l_res.stdout)
-    warmup_val = _parse_warmup_out(w_res.stdout)
+        return 1
+
+    mode = "sandbox" if args.sandbox else "pi"
+    result = _latest_passing_result(args.stage, mode)
+    if result is not None:
+        candidate, source = result
+    else:
+        before = _load_stage_before(args.stage, mode)
+        if before is None:
+            print(
+                f"Ref update refused: no latest passing pi-check result and no "
+                f".before_{mode}.json for stage '{args.stage}'. "
+                "Run the matching pi-check --before or passing pi-check first."
+            )
+            return 1
+        candidate, source = before
 
     section = refs.setdefault(mode, {})
-    proposed = {
-        "tuning_hash": t_hash,
-        "digest": digest_val,
-        "disabled_effects": dis_val,
-        "labels": labels_val,
-        "ledger_digest": ledger_val,
-        "warmup_digest": warmup_val,
-    }
-    print(f"Proposed update for '{mode}' in {REF_PATH}:")
-    print(json.dumps(proposed, indent=2))
+    field_names = (
+        "digest",
+        "disabled_effects",
+        "labels",
+        "ledger_digest",
+        "warmup_digest",
+        "timing",
+        "tuning_hash",
+        "live",
+    )
+    new_section = dict(section)
+    refused = []
+    for field in field_names:
+        if field not in candidate:
+            continue
+        new_value = candidate[field]
+        old_value = section.get(field)
+        if _empty_value(new_value):
+            if old_value is not None and not _empty_value(old_value):
+                refused.append(
+                    f"{field}: refusing to replace {_ref_diff_value(old_value)} "
+                    "with null or empty"
+                )
+            continue
+        safe, nested_refusal = _dict_replacement_is_safe(
+            field, old_value, new_value
+        )
+        if not safe:
+            refused.append(nested_refusal)
+            continue
+        if isinstance(old_value, dict) and isinstance(new_value, dict):
+            merged = dict(old_value)
+            merged.update(new_value)
+            new_section[field] = merged
+        else:
+            new_section[field] = new_value
+
+    if refused:
+        print(f"Ref update refused for '{args.stage}':")
+        for line in refused:
+            print(f"- {line}")
+        print("No reference values were changed.")
+        return 1
+
+    print(
+        f"Proposed update for '{mode}', stage '{args.stage}', in {REF_PATH}"
+    )
+    print(f"Value source: {source}")
+    print("Diff (old -> new):")
+    for field in field_names:
+        old_value = section.get(field)
+        new_value = new_section.get(field)
+        print(
+            f"- {field}: "
+            f"{_ref_diff_value(old_value)} -> {_ref_diff_value(new_value)}"
+        )
+
+    proposed = {field: new_section[field] for field in field_names if field in new_section}
     try:
         answer = input("Type 'yes' to write docs/baseline/reference.json: ").strip()
     except EOFError:
@@ -771,6 +913,7 @@ def cmd_pi_check(args):
     refs = _load_refs()
     t_hash = _tuning_hash()
     online_mode = args.live or (args.soak is not None)
+    result_values = {}
 
     if not sandbox and not online_mode:
         if not _check_service_stopped():
@@ -787,6 +930,20 @@ def cmd_pi_check(args):
         logs.append(("tools/baseline.py pi-check --live", out))
         thresholds_used.append(thr)
         overall_ok = overall_ok and ok
+        live_values = {}
+        for name in ("max", "idle"):
+            match = re.search(rf"^{name}: (\{{.*\}})$", out, re.MULTILINE)
+            if match:
+                try:
+                    data = ast.literal_eval(match.group(1))
+                    prefix = "max" if name == "max" else "idle"
+                    live_values[f"fps_{prefix}"] = data.get("fps")
+                    live_values[f"rss_{prefix}_mb"] = data.get("rss")
+                    live_values[f"temp_{prefix}_c"] = data.get("temp")
+                except Exception:
+                    pass
+        if live_values:
+            result_values["live"] = live_values
     elif args.soak is not None:
         ok, out, thr = _run_soak_check(args.url, args.soak)
         results.append((f"T12 soak ({args.soak}m)", ok))
@@ -858,7 +1015,15 @@ def cmd_pi_check(args):
 
             # T4 digest
             d_res = _run_sub([sys.executable, str(work / "tools" / "baseline.py"), "digest"], work)
-            d_val, _dis, labels_val = _parse_digest_out(d_res.stdout)
+            d_val, dis_val, labels_val = _parse_digest_out(d_res.stdout)
+            result_values.update(
+                {
+                    "tuning_hash": t_hash,
+                    "digest": d_val,
+                    "disabled_effects": dis_val,
+                    "labels": labels_val,
+                }
+            )
             ref_sec = refs.get(mode, {})
             ref_digest = ref_sec.get("digest")
             ok4 = d_res.returncode == 0 and d_val is not None
@@ -883,6 +1048,12 @@ def cmd_pi_check(args):
             )
             l_val = _parse_ledger_out(l_res.stdout)
             w_val = _parse_warmup_out(w_res.stdout)
+            result_values.update(
+                {
+                    "ledger_digest": l_val,
+                    "warmup_digest": w_val,
+                }
+            )
             ref_ledger = ref_sec.get("ledger_digest") or before_sec.get("ledger_digest")
             ref_warmup = ref_sec.get("warmup_digest") or before_sec.get("warmup_digest")
             ok11 = l_res.returncode == 0 and w_res.returncode == 0 and l_val is not None and w_val is not None
@@ -907,6 +1078,7 @@ def cmd_pi_check(args):
                     "stage": args.stage,
                     "tuning_hash": t_hash,
                     "digest": d_val,
+                    "disabled_effects": dis_val,
                     "ledger_digest": l_val,
                     "warmup_digest": w_val,
                     "labels": labels_val,
@@ -926,6 +1098,19 @@ def cmd_pi_check(args):
                 ok5, out5, thr5, fail5 = _run_timing_check(work, refs)
                 if sandbox and not ok5:
                     out5 += "\n(note: sandbox timing compared against Pi reference)"
+                effects, whole = _parse_timing_out(out5)
+                sum_match = re.search(
+                    r"sum of the effects above[^:]*:\s*([0-9.]+)\s*ms",
+                    out5,
+                )
+                if effects or whole:
+                    result_values["timing"] = {
+                        "sum_effects_ms": (
+                            float(sum_match.group(1)) if sum_match else sum(effects.values())
+                        ),
+                        "whole_pipeline_ms": whole,
+                        "effects_mean_ms": effects,
+                    }
                 results.append(("T5 timing", ok5))
                 logs.append(("tools/baseline.py timing", out5))
                 thresholds_used.append(thr5)
@@ -959,6 +1144,12 @@ def cmd_pi_check(args):
         md_lines.append("```")
         md_lines.append(out_str)
         md_lines.append("```")
+    _save_pi_result(
+        args.stage,
+        mode,
+        overall_ok,
+        result_values,
+    )
     out_file = _append_stage_results(args.stage, "\n".join(md_lines))
     print(f"Appended results to {out_file} ({'PASS' if overall_ok else 'FAIL'})")
     return 0 if overall_ok else 1
@@ -989,6 +1180,11 @@ def main():
 
     p_ref = sub.add_parser("ref", help="Show or update docs/baseline/reference.json")
     p_ref.add_argument("--update", action="store_true", help="Update reference values")
+    p_ref.add_argument(
+        "stage",
+        nargs="?",
+        help="Stage ID required with --update (e.g. Task0)",
+    )
     p_ref.add_argument("--sandbox", action="store_true", help="Target sandbox section")
 
     p_pi = sub.add_parser("pi-check", help="Run Pi verification suite (Plan 12.10)")
