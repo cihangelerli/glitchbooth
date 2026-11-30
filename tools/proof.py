@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static proof tools for Glitch Booth (Plan Section 7).
 
-One file, thirteen subcommands (standard library + optional pyflakes; each prints
+One file, fourteen subcommands (standard library + optional pyflakes; each prints
 PASS or FAIL and exits non-zero on FAIL):
   ast-identity  - verify moved definitions have identical ASTs
   undefined     - check for undefined names across project .py files
@@ -16,11 +16,14 @@ PASS or FAIL and exits non-zero on FAIL):
   cycles        - find project-module import cycles and list lazy imports
   loggers       - verify literal logger names match their module paths
   side-effects  - find work performed at module import time (default: core)
+  effects       - verify the E1 settings table and effect modules
 """
 
 import argparse
 import ast
 import builtins
+import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -1140,6 +1143,286 @@ def cmd_side_effects(args):
     return 0
 
 
+def cmd_effects(_args):
+    if str(ROOT_DIR) not in sys.path:
+        sys.path.insert(0, str(ROOT_DIR))
+
+    import importlib
+
+    import numpy as np
+
+    import state
+    import tuning
+    import core.pipeline as pipeline
+
+    findings = []
+    effects_dir = ROOT_DIR / "core" / "effects"
+    order = tuning.EFFECT_ORDER
+    settings = tuning.EFFECT_SETTINGS
+    overlays = {"crt", "moire_overlay"}
+    order_set = set(order)
+    rows = {}
+    stat_names = set()
+
+    def finite_number(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        try:
+            return math.isfinite(value)
+        except OverflowError:
+            return False
+
+    if len(order) != len(set(order)):
+        findings.append("EFFECT_ORDER contains duplicate names")
+    if not isinstance(settings, (tuple, list)):
+        findings.append("EFFECT_SETTINGS must be a tuple or list")
+        settings = ()
+    for index, row in enumerate(settings):
+        if not isinstance(row, (tuple, list)) or len(row) != 6:
+            findings.append(f"EFFECT_SETTINGS row {index} must have six values")
+            continue
+        name, window, cost, skip, label, stats_name = row
+        if not isinstance(name, str) or not name.isidentifier():
+            findings.append(f"EFFECT_SETTINGS row {index} has invalid name {name!r}")
+            continue
+        if name in rows:
+            findings.append(f"EFFECT_SETTINGS has duplicate row {name!r}")
+        rows[name] = row
+        if name not in order_set:
+            findings.append(f"{name!r} is missing from EFFECT_ORDER")
+        if (
+            not isinstance(window, (tuple, list))
+            or len(window) != 2
+            or not all(finite_number(value) for value in window)
+            or not 0 <= window[0] < window[1] <= 1
+        ):
+            findings.append(f"{name!r} has invalid window {window!r}")
+        if (
+            not finite_number(cost)
+            or cost < 0
+        ):
+            findings.append(f"{name!r} has invalid cost {cost!r}")
+        if not isinstance(skip, bool):
+            findings.append(f"{name!r} has invalid skip-warm-up flag {skip!r}")
+        if not isinstance(label, str) or not label.strip():
+            findings.append(f"{name!r} has an empty or invalid label")
+        if not isinstance(stats_name, str) or not stats_name.strip():
+            findings.append(f"{name!r} has an empty or invalid statistics name")
+        elif stats_name in stat_names:
+            findings.append(f"statistics name {stats_name!r} is duplicated")
+        else:
+            stat_names.add(stats_name)
+    if list(rows) != list(order):
+        findings.append("EFFECT_SETTINGS rows are not in EFFECT_ORDER order")
+    missing_rows = order_set - set(rows)
+    if missing_rows:
+        findings.append(f"missing EFFECT_SETTINGS rows: {sorted(missing_rows)}")
+
+    module_files = {
+        path.stem
+        for path in effects_dir.glob("*.py")
+        if not path.name.startswith("_") and path.stem not in overlays
+    }
+    if module_files != set(rows):
+        findings.append(
+            "effect source files and EFFECT_SETTINGS differ: "
+            f"files-only={sorted(module_files - set(rows))}, "
+            f"settings-only={sorted(set(rows) - module_files)}"
+        )
+    template = effects_dir / "_template.py"
+    if not template.is_file() or "_template" in module_files or "_template" in rows:
+        findings.append("_template.py must exist and be ignored as an effect")
+
+    allowed_core = {
+        "core.scale",
+        "core.noise",
+        "core.palettes",
+    }
+    allowed_state = {"MUTABLE_PROCESSING_BUFFER", "STATIC_MELT_GRAY_BUFFER"}
+    standard_roots = getattr(sys, "stdlib_module_names", set())
+    for effect in sorted(module_files):
+        source = effects_dir / f"{effect}.py"
+        tree, _ = _parse(source)
+        definitions = {
+            node.name
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        for required in (f"_acts_{effect}", f"apply_{effect}"):
+            if required not in definitions:
+                findings.append(f"{source.name} is missing {required}()")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    findings.append(
+                        f"{source.name}:{node.lineno} uses a relative import"
+                    )
+                    continue
+                modules = [node.module or ""]
+            else:
+                continue
+            for module in modules:
+                root = module.split(".", 1)[0]
+                core_noise_import = (
+                    isinstance(node, ast.ImportFrom)
+                    and module == "core"
+                    and {alias.name for alias in node.names} <= {"noise"}
+                )
+                allowed = (
+                    root in standard_roots
+                    or root in {"numpy", "cv2", "PIL"}
+                    or module in allowed_core
+                    or module == "tuning"
+                    or module == "state"
+                    or core_noise_import
+                )
+                if not allowed or (
+                    root == "core" and module not in allowed_core and module != "core"
+                ):
+                    findings.append(
+                        f"{source.name}:{node.lineno} imports forbidden "
+                        f"module {module!r}"
+                    )
+                if isinstance(node, ast.ImportFrom) and module == "state":
+                    names = {alias.name for alias in node.names}
+                    if not names or not names <= allowed_state:
+                        findings.append(
+                            f"{source.name}:{node.lineno} imports disallowed "
+                            "state names "
+                            f"{sorted(names - allowed_state)}"
+                        )
+                if isinstance(node, ast.ImportFrom) and module == "core":
+                    names = {alias.name for alias in node.names}
+                    if not names or not names <= {"noise"}:
+                        findings.append(
+                            f"{source.name}:{node.lineno} imports disallowed "
+                            "core names "
+                            f"{sorted(names - {'noise'})}"
+                        )
+
+    valid_names = {
+        name
+        for name in order_set | set(rows) | overlays
+        if pipeline._valid_effect_name(name)
+    }
+    expected_imports = tuple(sorted(valid_names))
+    if pipeline._EFFECT_MODULE_NAMES != expected_imports:
+        findings.append(
+            "pipeline effect import requests are not alphabetical or complete"
+        )
+    if pipeline.DISABLED_EFFECTS is not tuning.DISABLED_EFFECTS:
+        findings.append("pipeline rebound DISABLED_EFFECTS instead of sharing the set")
+    legacy_names = (
+        "EFFECT_KNOB_WINDOW",
+        "EFFECT_COST_WEIGHT",
+        "EFFECT_SKIP_DURING_WARMUP",
+        "EFFECT_LABELS",
+        "EFFECT_STATS_NAME",
+    )
+    if any(hasattr(tuning, name) for name in legacy_names):
+        findings.append("one or more replaced effect-setting tables still exist")
+
+    allowed_guard_effects = order_set | overlays
+    for table_name in ("_CRASH_LIMITS", "_CRASH_LIMITS_MAX"):
+        table = getattr(tuning, table_name)
+        for name, row in table.items():
+            effect = row[1] if isinstance(row, (tuple, list)) and len(row) > 1 else None
+            if name not in vars(tuning):
+                findings.append(f"{table_name}[{name!r}] has no tuning value")
+            if effect not in allowed_guard_effects:
+                findings.append(
+                    f"{table_name}[{name!r}] refers to unknown effect {effect!r}"
+                )
+    for name, row in tuning._FEATURE_LIMITS.items():
+        if name not in vars(tuning):
+            findings.append(f"_FEATURE_LIMITS[{name!r}] has no tuning value")
+        if not isinstance(row, (tuple, list)) or len(row) != 4:
+            findings.append(f"_FEATURE_LIMITS[{name!r}] must have four values")
+
+    def json_safe(value):
+        if isinstance(value, dict):
+            return {str(key): json_safe(item) for key, item in value.items()}
+        if isinstance(value, (tuple, list)):
+            return [json_safe(item) for item in value]
+        if isinstance(value, set):
+            return sorted(json_safe(item) for item in value)
+        return value
+
+    snapshot_path = ROOT_DIR / "docs" / "baseline" / "ledger_tables_before.json"
+    try:
+        before = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        findings.append(f"cannot read E1 comparison snapshot: {exc}")
+        before = {}
+    if before:
+        actual = {
+            "EFFECT_ORDER": tuning.EFFECT_ORDER,
+            "KNOB_ATTACHMENTS": tuning.KNOB_ATTACHMENTS,
+            "_CRASH_LIMITS": tuning._CRASH_LIMITS,
+            "_CRASH_LIMITS_MAX": tuning._CRASH_LIMITS_MAX,
+            "_FEATURE_LIMITS": tuning._FEATURE_LIMITS,
+        }
+        for name, value in actual.items():
+            if before.get(name) != json_safe(value):
+                findings.append(f"{name} differs from its pre-E1 snapshot")
+        old_windows = before.get("EFFECT_KNOB_WINDOW", {})
+        current_windows = {
+            name: row[1] for name, row in rows.items() if len(row) == 6
+        }
+        if any(
+            old_windows.get(name, [0.0, 1.0]) != list(window)
+            for name, window in current_windows.items()
+        ) or set(old_windows) - set(current_windows):
+            findings.append("effect windows differ from their pre-E1 snapshot")
+        table_pairs = (
+            ("EFFECT_COST_WEIGHT", {name: row[2] for name, row in rows.items()}),
+            ("EFFECT_LABELS", {name: row[4] for name, row in rows.items()}),
+            ("EFFECT_STATS_NAME", {name: row[5] for name, row in rows.items()}),
+        )
+        for name, value in table_pairs:
+            if before.get(name) != value:
+                findings.append(f"{name} differs from its pre-E1 snapshot")
+        old_skip = set(before.get("EFFECT_SKIP_DURING_WARMUP", []))
+        new_skip = {name for name, row in rows.items() if row[3] is True}
+        if old_skip != new_skip:
+            findings.append("warm-up settings differ from their pre-E1 snapshot")
+
+    frame = state.MUTABLE_PROCESSING_BUFFER
+    row_pattern = np.arange(frame.shape[1], dtype=np.uint8)[None, :, None]
+    for effect in order:
+        module = importlib.import_module(f"core.effects.{effect}")
+        activity = getattr(module, f"_acts_{effect}", None)
+        handler = getattr(module, f"apply_{effect}", None)
+        if not callable(activity) or not callable(handler):
+            continue
+        if bool(activity(0)):
+            findings.append(f"{effect} reports active at knob 0")
+        for raw_knob in (0, 512, 1023):
+            frame[:] = row_pattern
+            np.random.seed(11)
+            handler(raw_knob, 1000.0)
+            if (
+                frame.dtype != np.uint8
+                or not frame.flags.c_contiguous
+                or frame.shape != (480, 640, 3)
+            ):
+                findings.append(f"{effect} changed the shared frame buffer layout")
+                break
+
+    if findings:
+        for finding in findings:
+            print("  FAIL:", finding)
+        print(f"FAIL effects ({len(findings)} issue(s))")
+        return 1
+    print(
+        f"PASS effects ({len(rows)} settings, alphabetical imports, "
+        "guards, snapshot values, and smoke calls)"
+    )
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="Glitch Booth static proof tools")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1183,6 +1466,7 @@ def main():
         "side-effects", help="Find module-level work at import time (default: core)"
     )
     p_side_effects.add_argument("package_dir", nargs="?", default="core")
+    sub.add_parser("effects", help="Verify E1 effect settings and module rules")
 
     args = parser.parse_args()
     handlers = {
@@ -1199,6 +1483,7 @@ def main():
         "cycles": cmd_cycles,
         "loggers": cmd_loggers,
         "side-effects": cmd_side_effects,
+        "effects": cmd_effects,
     }
     sys.exit(handlers[args.cmd](args))
 

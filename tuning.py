@@ -81,7 +81,7 @@ FRAME_W = 640
 # SCALABLE GLITCH MATRIX CONSTANTS
 # ==============================================================================
 
-# EFFECT TUNABLES: ORDER, KNOB ATTACHMENTS, WINDOWS, COST WEIGHTS, LABELS
+# EFFECT TUNABLES: ORDER, KNOB ATTACHMENTS AND SETTINGS
 # ==============================================================================
 # Every effect is a handler. EFFECT_ORDER is the processing order, top to bottom:
 # an effect works on the result of the effects above it, so LATER = ON TOP.
@@ -129,80 +129,42 @@ KNOB_ATTACHMENTS = {
 # ACTIVE OVERLAYS: "crt"
 # INACTIVE OVERLAYS: "moire_overlay"
 
-# Optional range of the knob in which an effect works, as fractions of the knob travel.
-# Inside its window the effect sees the full 0-1023 range; outside it is off.
-# Example: {"chroma_shift": (0.0, 0.7), "packet_corruption": (0.35, 1.0)}
-EFFECT_KNOB_WINDOW = {
-    # chroma effects
-    "chroma_shift": (0.2, 1.0),
-    "chroma_bleed": (0.5, 1.0),
-    "slice_glitch": (0.0, 1.0),
-    "packet_corruption": (0.1, 1.0),
-    "block_shuffle": (0.7, 1.0),
-    "bitwise_databend": (0.9, 1.0),
-    # signal manipulation effects
-    "signal_drift": (0.0, 0.8),
-    "contour_ripple": (0.8, 1.0),
-    "fisheye": (0.7, 1.0),
-    "vertical_roll": (0.9, 1.0),
-    # pixellation and data mosh effects
-    "pixellation": (0.0, 1.0),
-    "melt": (0.35, 1.0),
-    "data_mosh": (0.2, 1.0),
-}
-
-# Cost weights follow effects when they move between knobs. now it is mostly guess work, needs performance references.
-EFFECT_COST_WEIGHT = {
-    "ascii_matrix": 0.10,
-    "signal_drift": 0.07,
-    "vertical_roll": 0.02,
-    "data_mosh": 0.15,
-    "pixellation": 0.07,
-    "melt": 0.20,
-    "chroma_shift": 0.05,
-    "slice_glitch": 0.02,
-    "packet_corruption": 0.0,
-    "posterize": 0.15,
-    "scanline_ridge": 0.21,
-    "contour_ripple": 0.10,
-    "chroma_bleed": 0.06,
-    "fisheye": 0.08,
-    "block_shuffle": 0.06,
-    "jpeg_crush": 0.10,
-    "bitwise_databend": 0.05,
-}
-
-EFFECT_SKIP_DURING_WARMUP = (
-    "data_mosh",
-    "scanline_ridge",
-    "contour_ripple",
-    "melt",
-    "jpeg_crush",
-    "ascii_matrix",
-    "bitwise_databend",
-    "posterize",
-    "chroma_bleed",
+# Each row is (effect, window, cost, skip warm-up, label, statistics name).
+# Windows are fractions of knob travel; inside the window the effect sees 0-1023.
+# Rows follow EFFECT_ORDER.
+EFFECT_SETTINGS = (
+    ("scanline_ridge", (0.0, 1.0), 0.21, True, "Scanline Ridge", "scanline_ridge"),
+    ("pixellation", (0.0, 1.0), 0.07, False, "Pixel Damage", "pixel_damage"),
+    ("vertical_roll", (0.9, 1.0), 0.02, False, "Vertical Roll", "vertical_roll"),
+    ("signal_drift", (0.0, 0.8), 0.07, False, "Signal Drift", "signal_drift"),
+    ("fisheye", (0.7, 1.0), 0.08, False, "Fisheye", "fisheye"),
+    ("contour_ripple", (0.8, 1.0), 0.10, True, "Contour Ripple", "contour_ripple"),
+    ("melt", (0.35, 1.0), 0.20, True, "Data Melt", "melt"),
+    ("data_mosh", (0.2, 1.0), 0.15, True, "Data Corruption", "data_mosh"),
+    (
+        "packet_corruption",
+        (0.1, 1.0),
+        0.0,
+        False,
+        "Packet Corruption",
+        "packet_corruption",
+    ),
+    ("block_shuffle", (0.7, 1.0), 0.06, False, "Block Shuffle", "block_shuffle"),
+    ("jpeg_crush", (0.0, 1.0), 0.10, True, "JPEG Crush", "jpeg_crush"),
+    ("ascii_matrix", (0.0, 1.0), 0.10, True, "ASCII Matrix", "ascii_matrix"),
+    (
+        "bitwise_databend",
+        (0.9, 1.0),
+        0.05,
+        True,
+        "Bitwise Databend",
+        "bitwise_databend",
+    ),
+    ("posterize", (0.0, 1.0), 0.15, True, "Posterize", "posterize"),
+    ("chroma_bleed", (0.5, 1.0), 0.06, True, "Chroma Bleed", "chroma_bleed"),
+    ("chroma_shift", (0.2, 1.0), 0.05, False, "Chroma Shift", "chroma_shift"),
+    ("slice_glitch", (0.0, 1.0), 0.02, False, "Slice Glitch", "slice_glitch"),
 )
-
-EFFECT_LABELS = {
-    "ascii_matrix": "ASCII Matrix",
-    "signal_drift": "Signal Drift",
-    "vertical_roll": "Vertical Roll",
-    "data_mosh": "Data Corruption",
-    "pixellation": "Pixel Damage",
-    "melt": "Data Melt",
-    "chroma_shift": "Chroma Shift",
-    "slice_glitch": "Slice Glitch",
-    "packet_corruption": "Packet Corruption",
-    "posterize": "Posterize",
-    "scanline_ridge": "Scanline Ridge",
-    "contour_ripple": "Contour Ripple",
-    "chroma_bleed": "Chroma Bleed",
-    "fisheye": "Fisheye",
-    "block_shuffle": "Block Shuffle",
-    "jpeg_crush": "JPEG Crush",
-    "bitwise_databend": "Bitwise Databend",
-}
 KNOB_EMPTY_LABEL = "-"
 # The clean (unprocessed) frame is saved as <id>_clean.jpg and uploaded next to the processed
 # photo, so the website can offer a clean/processed slider.
@@ -215,29 +177,6 @@ CAPTURE_JPEG_QUALITY = 90
 # ==============================================================================
 # Every capture is counted by effect NAME (all attached effects, primary and hidden), when the
 # effect was acting (see EFFECT ACTIVITY below).
-# Name under which each effect is counted in stats.json and in the capture ledger.
-# Keep these stable: renaming one splits its history. Pixellation keeps its historical key.
-EFFECT_STATS_NAME = {
-    "ascii_matrix": "ascii_matrix",
-    "signal_drift": "signal_drift",
-    "vertical_roll": "vertical_roll",
-    "data_mosh": "data_mosh",
-    "pixellation": "pixel_damage",
-    "melt": "melt",
-    "chroma_shift": "chroma_shift",
-    "slice_glitch": "slice_glitch",
-    "packet_corruption": "packet_corruption",
-    "posterize": "posterize",
-    "scanline_ridge": "scanline_ridge",
-    "contour_ripple": "contour_ripple",
-    "chroma_bleed": "chroma_bleed",
-    "fisheye": "fisheye",
-    "block_shuffle": "block_shuffle",
-    "jpeg_crush": "jpeg_crush",
-    "bitwise_databend": "bitwise_databend",
-}
-
-
 # EFFECT ACTIVITY: ONE DEFINITION OF "THIS EFFECT IS ACTING"
 # ------------------------------------------------------------------------------
 # The effect handlers, the statistics and Posterize's ASCII check all ask the same question,

@@ -5,49 +5,63 @@ No thread, file access or log line when this module is imported; it only creates
 buffers and tables. (Importing it imports every effect module.)
 """
 
+import importlib
 import logging
+import math
+import sys
 
-from core.effects.ascii_matrix import _acts_ascii_matrix, apply_ascii_matrix
-from core.effects.bitwise_databend import _acts_bitwise_databend, apply_bitwise_databend
-from core.effects.block_shuffle import _acts_block_shuffle, apply_block_shuffle
-from core.effects.chroma_bleed import _acts_chroma_bleed, apply_chroma_bleed
-from core.effects.chroma_shift import _acts_chroma_shift, apply_chroma_shift
-from core.effects.contour_ripple import _acts_contour_ripple, apply_contour_ripple
-from core.effects.crt import apply_crt_overlay
-from core.effects.data_mosh import _acts_data_mosh, apply_data_mosh
-from core.effects.fisheye import _acts_fisheye, apply_fisheye
-from core.effects.jpeg_crush import _acts_jpeg_crush, apply_jpeg_crush
-from core.effects.melt import _acts_melt, apply_melt
-from core.effects.moire_overlay import apply_moire_overlay
-from core.effects.packet_corruption import (
-    _acts_packet_corruption,
-    apply_packet_corruption,
-)
-from core.effects.pixellation import _acts_pixellation, apply_pixellation
-from core.effects.posterize import _acts_posterize, apply_posterize
-from core.effects.scanline_ridge import _acts_scanline_ridge, apply_scanline_ridge
-from core.effects.signal_drift import _acts_signal_drift, apply_signal_drift
-from core.effects.slice_glitch import _acts_slice_glitch, apply_slice_glitch
-from core.effects.vertical_roll import _acts_vertical_roll, apply_vertical_roll
 from core.scale import n
-
-# EFFECT_COST_WEIGHT, EFFECT_LABELS and EFFECT_STATS_NAME are also read by name from
-# globals() in _check_effect_tables(), so they must stay imported here.
 from tuning import (
+    _CRASH_LIMITS,
+    _CRASH_LIMITS_MAX,
     DISABLED_EFFECTS,
-    EFFECT_COST_WEIGHT,
-    EFFECT_KNOB_WINDOW,
-    EFFECT_LABELS,
     EFFECT_ORDER,
-    EFFECT_SKIP_DURING_WARMUP,
+    EFFECT_SETTINGS,
     EFFECT_STATS_MIN_KNOB,
-    EFFECT_STATS_NAME,
     KNOB_ATTACHMENTS,
     KNOB_EMPTY_LABEL,
 )
 
 logger = logging.getLogger("glitchbooth.core.pipeline")
 
+
+def _effect_module_names():
+    names = set()
+    order = EFFECT_ORDER if isinstance(EFFECT_ORDER, (list, tuple)) else ()
+    settings = EFFECT_SETTINGS if isinstance(EFFECT_SETTINGS, (list, tuple)) else ()
+    for effect in order:
+        if _valid_effect_name(effect):
+            names.add(effect)
+    for row in settings:
+        if isinstance(row, (list, tuple)) and row and _valid_effect_name(row[0]):
+            names.add(row[0])
+    names.update(("crt", "moire_overlay"))
+    return tuple(sorted(names))
+
+
+def _valid_effect_name(effect):
+    return (
+        isinstance(effect, str)
+        and effect.isascii()
+        and effect.isidentifier()
+        and effect.islower()
+        and not effect.startswith("_")
+    )
+
+
+_EFFECT_MODULE_NAMES = _effect_module_names()
+_MISSING_EFFECT_MODULES = set()
+for _effect_name in _EFFECT_MODULE_NAMES:
+    _module_name = f"core.effects.{_effect_name}"
+    try:
+        importlib.import_module(_module_name)
+    except ModuleNotFoundError as exc:
+        if _effect_name in ("crt", "moire_overlay") or exc.name != _module_name:
+            raise
+        _MISSING_EFFECT_MODULES.add(_effect_name)
+
+apply_crt_overlay = sys.modules["core.effects.crt"].apply_crt_overlay
+apply_moire_overlay = sys.modules["core.effects.moire_overlay"].apply_moire_overlay
 
 # WARM-UP REGISTER AND PACKET CORRUPTION STATE
 # =========================================================================
@@ -58,128 +72,253 @@ WARMUP_COUNTER = 0
 # =========================================================================
 # EFFECT ACTIVITY: acting(effect, raw_knob)
 # =========================================================================
-# One question, one answer: does this effect really change the picture at this knob value?
-# raw_knob is 0-1023 after the effect's knob window. The handlers use these functions as their
-# early return, the statistics use acting() (get_active_effects) and Posterize uses it to see
-# whether ASCII is on. The numbers are the tunables in EFFECT ACTIVITY and each effect's own
-# tunables, so there is no second copy that can drift.
-_ACTING = {
-    "pixellation": _acts_pixellation,
-    "ascii_matrix": _acts_ascii_matrix,
-    "melt": _acts_melt,
-    "chroma_shift": _acts_chroma_shift,
-    "slice_glitch": _acts_slice_glitch,
-    "data_mosh": _acts_data_mosh,
-    "signal_drift": _acts_signal_drift,
-    "vertical_roll": _acts_vertical_roll,
-    "packet_corruption": _acts_packet_corruption,
-    "posterize": _acts_posterize,
-    "scanline_ridge": _acts_scanline_ridge,
-    "contour_ripple": _acts_contour_ripple,
-    "chroma_bleed": _acts_chroma_bleed,
-    "fisheye": _acts_fisheye,
-    "block_shuffle": _acts_block_shuffle,
-    "jpeg_crush": _acts_jpeg_crush,
-    "bitwise_databend": _acts_bitwise_databend,
-}
-
-
 def acting(effect, raw_knob):
-    # True when `effect` really changes the picture at this knob value (0-1023, after its
-    # window). An effect with no entry in _ACTING (a startup warning says so) counts from knob 1.
-    check = _ACTING.get(effect)
+    module = sys.modules.get(f"core.effects.{effect}")
+    check = getattr(module, f"_acts_{effect}", None) if module else None
     return check(raw_knob) if check is not None else raw_knob > 0
 
 
 # =========================================================================
 # EFFECT HANDLERS, ATTACHMENTS, ORDER AND PER-EFFECT KNOB WINDOWS
 # =========================================================================
-EFFECT_HANDLERS = {
-    "pixellation": apply_pixellation,
-    "posterize": apply_posterize,
-    "chroma_shift": apply_chroma_shift,
-    "slice_glitch": apply_slice_glitch,
-    "vertical_roll": apply_vertical_roll,
-    "signal_drift": apply_signal_drift,
-    "melt": apply_melt,
-    "data_mosh": apply_data_mosh,
-    "packet_corruption": apply_packet_corruption,
-    "ascii_matrix": apply_ascii_matrix,
-    "scanline_ridge": apply_scanline_ridge,
-    "contour_ripple": apply_contour_ripple,
-    "chroma_bleed": apply_chroma_bleed,
-    "fisheye": apply_fisheye,
-    "block_shuffle": apply_block_shuffle,
-    "jpeg_crush": apply_jpeg_crush,
-    "bitwise_databend": apply_bitwise_databend,
-}
 _EFFECT_PLAN = []
 _KNOB_LABELS = [KNOB_EMPTY_LABEL] * 6
 _KNOB_FAILED = [False] * 6  # True: an effect on this knob was switched off at startup
 _ASCII_ATTACHMENT = None  # (knob, window) of the ASCII effect while it is in the plan
+_EFFECT_SETTINGS_BY_NAME = {}
+_LABELS_BY_EFFECT = {}
+_REPORTED_CONFIG_KEYS = set()
+
+
+def _is_finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _setting_problem_key(effect, index):
+    return effect if isinstance(effect, str) else f"EFFECT_SETTINGS row {index}"
+
+
+def _validate_effect_settings():
+    problems = {}
+    labels = {}
+    candidate_rows = {}
+    stats_names = {}
+
+    def add_problem(key, message):
+        problems.setdefault(key, []).append(message)
+
+    order = EFFECT_ORDER if isinstance(EFFECT_ORDER, (tuple, list)) else ()
+    order_names = set()
+    for index, effect in enumerate(order):
+        if not _valid_effect_name(effect):
+            add_problem(
+                f"EFFECT_ORDER row {index}",
+                f"EFFECT_ORDER row {index} has invalid effect name {effect!r}",
+            )
+        elif effect in order_names:
+            add_problem(effect, f"{effect!r} appears more than once in EFFECT_ORDER")
+        else:
+            order_names.add(effect)
+
+    settings = EFFECT_SETTINGS if isinstance(EFFECT_SETTINGS, (tuple, list)) else ()
+    seen_settings = set()
+    for index, row in enumerate(settings):
+        effect = row[0] if isinstance(row, (tuple, list)) and row else None
+        key = _setting_problem_key(effect, index)
+        if not isinstance(row, (tuple, list)) or len(row) != 6:
+            add_problem(key, f"{key} must contain six values")
+            continue
+        name, window, cost, skip, label, stats_name = row
+        if not _valid_effect_name(name):
+            add_problem(key, f"{key} has invalid effect name {name!r}")
+            continue
+        if name in seen_settings:
+            add_problem(name, f"{name!r} appears more than once in EFFECT_SETTINGS")
+        seen_settings.add(name)
+        if name not in order_names:
+            add_problem(name, f"{name!r} is not present in EFFECT_ORDER")
+        if isinstance(label, str) and label.strip():
+            labels.setdefault(name, label)
+        else:
+            add_problem(name, "label must be a non-empty string")
+        if isinstance(stats_name, str) and stats_name.strip():
+            previous = stats_names.get(stats_name)
+            if previous is not None:
+                add_problem(previous, f"statistics name {stats_name!r} is duplicated")
+                add_problem(name, f"statistics name {stats_name!r} is duplicated")
+            else:
+                stats_names[stats_name] = name
+        else:
+            add_problem(name, "statistics name must be a non-empty string")
+        if (
+            not isinstance(window, (tuple, list))
+            or len(window) != 2
+            or not all(_is_finite_number(part) for part in window)
+            or not 0 <= float(window[0]) < float(window[1]) <= 1
+        ):
+            add_problem(name, f"window {window!r} must satisfy 0 <= low < high <= 1")
+        if not _is_finite_number(cost) or cost < 0:
+            add_problem(name, f"cost {cost!r} must be a finite non-negative number")
+        if not isinstance(skip, bool):
+            add_problem(name, f"skip warm-up value {skip!r} must be True or False")
+        module = sys.modules.get(f"core.effects.{name}")
+        if name in _MISSING_EFFECT_MODULES or module is None:
+            add_problem(name, "matching core/effects module is missing")
+        else:
+            missing_functions = [
+                function
+                for function in (f"_acts_{name}", f"apply_{name}")
+                if not callable(getattr(module, function, None))
+            ]
+            if missing_functions:
+                add_problem(
+                    name,
+                    "missing callable " + " and ".join(missing_functions),
+                )
+        if name not in problems:
+            candidate_rows[name] = (
+                name,
+                (float(window[0]), float(window[1])),
+                float(cost),
+                skip,
+                label,
+                stats_name,
+            )
+
+    for effect in order_names - seen_settings:
+        add_problem(effect, f"{effect!r} has no EFFECT_SETTINGS row")
+
+    for effect in order_names:
+        if effect in _MISSING_EFFECT_MODULES:
+            add_problem(effect, "matching core/effects module is missing")
+
+    for table_name, table in (
+        ("_CRASH_LIMITS", _CRASH_LIMITS),
+        ("_CRASH_LIMITS_MAX", _CRASH_LIMITS_MAX),
+    ):
+        if not isinstance(table, dict):
+            _report_config_once(
+                f"guard:{table_name}",
+                f"{table_name} must be a mapping",
+            )
+            continue
+        for name, row in table.items():
+            effect = row[1] if isinstance(row, (tuple, list)) and len(row) > 1 else None
+            if not _valid_effect_name(effect) or effect not in order_names | {
+                "crt",
+                "moire_overlay",
+            }:
+                _report_config_once(
+                    f"guard:{table_name}:{name}",
+                    f"{table_name}[{name!r}] refers to unknown effect {effect!r}",
+                    effect if isinstance(effect, str) else None,
+                )
+
+    for effect, messages in problems.items():
+        if _valid_effect_name(effect):
+            DISABLED_EFFECTS.add(effect)
+        _report_config_once(
+            f"effect:{effect}",
+            f"{effect}: " + "; ".join(dict.fromkeys(messages)),
+            effect if _valid_effect_name(effect) else None,
+        )
+
+    valid_rows = {
+        effect: row
+        for effect, row in candidate_rows.items()
+        if effect not in problems and effect not in DISABLED_EFFECTS
+    }
+    return valid_rows, labels
+
+
+def _report_config_once(key, message, disabled_effect=None):
+    if disabled_effect is not None:
+        DISABLED_EFFECTS.add(disabled_effect)
+    if key not in _REPORTED_CONFIG_KEYS:
+        logger.warning("[CONFIG] Effect configuration: %s", message)
+        _REPORTED_CONFIG_KEYS.add(key)
 
 
 def rebuild_effect_plan():
-    global _EFFECT_PLAN, _KNOB_LABELS, _KNOB_FAILED, _ASCII_ATTACHMENT
-    notes, order, knob_of = [], [], {}
-    for effect in EFFECT_ORDER:
-        if effect in DISABLED_EFFECTS:
-            continue  # switched off by the startup check, which already reported it
-        if effect not in EFFECT_HANDLERS:
-            notes.append(f"EFFECT_ORDER: unknown effect {effect!r} ignored")
-        elif effect in order:
-            notes.append(f"EFFECT_ORDER: {effect!r} listed twice, first entry kept")
-        else:
-            order.append(effect)
+    global _EFFECT_PLAN, _EFFECT_SETTINGS_BY_NAME, _LABELS_BY_EFFECT
+    global _KNOB_LABELS, _KNOB_FAILED, _ASCII_ATTACHMENT
+    _EFFECT_SETTINGS_BY_NAME, _LABELS_BY_EFFECT = _validate_effect_settings()
+    order_rows = EFFECT_ORDER if isinstance(EFFECT_ORDER, (tuple, list)) else ()
+    order = [
+        effect
+        for effect in order_rows
+        if _valid_effect_name(effect)
+        and effect in _EFFECT_SETTINGS_BY_NAME
+        and effect not in DISABLED_EFFECTS
+    ]
+    attachments_table = KNOB_ATTACHMENTS
+    if not isinstance(attachments_table, dict):
+        attachments_table = {}
+        _report_config_once(
+            "attachments",
+            "KNOB_ATTACHMENTS must be a mapping",
+        )
     by_knob = {k: [] for k in range(6)}
     valid_knobs = sorted(
         knob
-        for knob in KNOB_ATTACHMENTS
+        for knob in attachments_table
         if isinstance(knob, int) and not isinstance(knob, bool) and 0 <= knob <= 5
     )
-    for knob in KNOB_ATTACHMENTS:
+    for knob in attachments_table:
         if knob not in valid_knobs:
-            notes.append(f"KNOB_ATTACHMENTS: knob {knob!r} is not 0-5, ignored")
+            _report_config_once(
+                f"knob:{knob!r}",
+                f"KNOB_ATTACHMENTS knob {knob!r} is not 0-5 and was ignored",
+            )
+    knob_of = {}
     for knob in valid_knobs:
-        for effect in KNOB_ATTACHMENTS[knob]:
+        attachments = attachments_table[knob]
+        if not isinstance(attachments, (tuple, list)):
+            _report_config_once(
+                f"attachments:{knob}",
+                f"KNOB_ATTACHMENTS knob {knob} must contain a list of effects",
+            )
+            continue
+        for effect in attachments:
+            if not isinstance(effect, str):
+                _report_config_once(
+                    f"attachment:{knob}:{effect!r}",
+                    f"KNOB_ATTACHMENTS knob {knob} contains invalid effect {effect!r}",
+                )
+                continue
             if effect in DISABLED_EFFECTS:
                 continue
             if effect not in order:
-                notes.append(
-                    f"knob {knob}: {effect!r} is unknown or missing from EFFECT_ORDER, ignored"
+                _report_config_once(
+                    f"attachment:{knob}:{effect!r}",
+                    f"KNOB_ATTACHMENTS knob {knob} refers to unknown or disabled "
+                    f"effect {effect!r}",
                 )
             elif effect in knob_of:
-                notes.append(
-                    f"knob {knob}: {effect!r} is already attached to knob {knob_of[effect]}, ignored"
+                _report_config_once(
+                    f"duplicate-attachment:{effect}",
+                    f"{effect!r} is attached to knobs {knob_of[effect]} and {knob}",
+                    effect,
                 )
             else:
                 knob_of[effect] = knob
                 by_knob[knob].append(effect)
-    windows = {}
-    for effect, window in EFFECT_KNOB_WINDOW.items():
-        if effect in DISABLED_EFFECTS:
-            continue
-        try:
-            lo, hi = float(window[0]), float(window[1])
-            valid = 0 <= lo < hi <= 1 and effect in order
-        except Exception:
-            valid = False
-        if valid:
-            windows[effect] = (lo, hi)
-        else:
-            notes.append(
-                f"EFFECT_KNOB_WINDOW: {effect!r}: {window!r} needs 0 <= low < high <= 1 and a known effect, ignored"
-            )
     _EFFECT_PLAN = [
         (
             effect,
-            EFFECT_HANDLERS[effect],
+            sys.modules[f"core.effects.{effect}"].__dict__[f"apply_{effect}"],
             knob_of[effect],
-            windows.get(effect, (0.0, 1.0)),
-            effect in EFFECT_SKIP_DURING_WARMUP,
+            _EFFECT_SETTINGS_BY_NAME[effect][1],
+            _EFFECT_SETTINGS_BY_NAME[effect][3],
         )
         for effect in order
         if effect in knob_of
+        and effect not in DISABLED_EFFECTS
     ]
     _ASCII_ATTACHMENT = next(
         (
@@ -191,27 +330,43 @@ def rebuild_effect_plan():
     )
     # The label names the first effect attached to the knob, including one that the startup
     # check switched off, so the panel can show its name with a warning.
-    knob_chain = {
-        k: [
-            e
-            for e in (KNOB_ATTACHMENTS.get(k, []) if k in valid_knobs else [])
-            if e in DISABLED_EFFECTS or e in by_knob[k]
+    knob_chain = {}
+    for knob in range(6):
+        chain = attachments_table.get(knob, []) if knob in valid_knobs else []
+        if not isinstance(chain, (tuple, list)):
+            chain = []
+        knob_chain[knob] = [
+            effect
+            for effect in chain
+            if isinstance(effect, str)
+            and (effect in DISABLED_EFFECTS or effect in by_knob[knob])
         ]
-        for k in range(6)
-    }
     _KNOB_LABELS = [
-        EFFECT_LABELS.get(knob_chain[k][0], knob_chain[k][0])
+        _LABELS_BY_EFFECT.get(knob_chain[k][0], knob_chain[k][0])
         if knob_chain[k]
         else KNOB_EMPTY_LABEL
         for k in range(6)
     ]
     _KNOB_FAILED = [any(e in DISABLED_EFFECTS for e in knob_chain[k]) for k in range(6)]
-    for note in notes:
-        logger.warning("[CONFIG] Effect configuration: %s", note)
+
+
+def _check_effect_tables():
+    disabled_before = set(DISABLED_EFFECTS)
+    settings, labels = _validate_effect_settings()
+    if (
+        disabled_before != DISABLED_EFFECTS
+        or settings != _EFFECT_SETTINGS_BY_NAME
+        or labels != _LABELS_BY_EFFECT
+    ):
+        rebuild_effect_plan()
 
 
 def get_knob_labels():
     return list(_KNOB_LABELS)
+
+
+def effect_plan():
+    return tuple(_EFFECT_PLAN)
 
 
 def _ascii_is_active(knobs):
@@ -243,31 +398,12 @@ def compute_effect_intensity(knobs):
         min(
             1.0,
             sum(
-                EFFECT_COST_WEIGHT.get(effect, 0.0)
+                _EFFECT_SETTINGS_BY_NAME[effect][2]
                 * n(_windowed_raw(knobs[knob], window))
                 for effect, _handler, knob, window, _skip in _EFFECT_PLAN
             ),
         ),
     )
-
-
-def _check_effect_tables():
-    # An effect missing from one of these tables silently falls back to a default
-    # (cost weight 0, its raw name as label or statistics name, activity from knob 1).
-    for table_name in (
-        "EFFECT_COST_WEIGHT",
-        "EFFECT_LABELS",
-        "EFFECT_STATS_NAME",
-        "_ACTING",
-    ):
-        table = globals()[table_name]
-        for effect in EFFECT_HANDLERS:
-            if effect not in table:
-                logger.warning(
-                    "[CONFIG] %s has no entry for %r; a default is used",
-                    table_name,
-                    effect,
-                )
 
 
 def get_active_effects(knobs):
@@ -278,7 +414,7 @@ def get_active_effects(knobs):
         raw = knobs[knob] if knob < len(knobs) else 0
         windowed = _windowed_raw(raw, window)
         if windowed >= EFFECT_STATS_MIN_KNOB and acting(effect, windowed):
-            names.append(EFFECT_STATS_NAME.get(effect, effect))
+            names.append(_EFFECT_SETTINGS_BY_NAME[effect][5])
     return names
 
 
@@ -286,16 +422,21 @@ def get_wiring_label():
     # Compact text of the current attachments (primary first) and windows, stored with every
     # capture, e.g. 0:ascii_matrix|1:signal_drift|...|5:chroma_shift+packet_corruption|w:packet_corruption=0.35-1
     knob_of = {effect: knob for effect, _h, knob, _w, _s in _EFFECT_PLAN}
+    attachments_table = KNOB_ATTACHMENTS if isinstance(KNOB_ATTACHMENTS, dict) else {}
     parts = []
     for knob in range(6):
+        attachments = attachments_table.get(knob, [])
+        if not isinstance(attachments, (tuple, list)):
+            attachments = []
         names = [
-            EFFECT_STATS_NAME.get(effect, effect)
-            for effect in KNOB_ATTACHMENTS.get(knob, [])
+            _EFFECT_SETTINGS_BY_NAME[effect][5]
+            for effect in attachments
+            if isinstance(effect, str)
             if knob_of.get(effect) == knob
         ]
         parts.append(f"{knob}:" + ("+".join(names) if names else "-"))
     windows = [
-        f"{EFFECT_STATS_NAME.get(effect, effect)}={lo:g}-{hi:g}"
+        f"{_EFFECT_SETTINGS_BY_NAME[effect][5]}={lo:g}-{hi:g}"
         for effect, _h, _k, (lo, hi), _s in _EFFECT_PLAN
         if (lo, hi) != (0.0, 1.0)
     ]
