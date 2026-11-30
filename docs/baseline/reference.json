@@ -1,16 +1,9 @@
 {
   "pi": {
     "tuning_hash": "115a11711d039cdb",
-    "digest": "26e04a98e011eb3979c89bfd",
-    "disabled_effects": [],
-    "labels": [
-      "ASCII Matrix",
-      "Signal Drift",
-      "Posterize",
-      "Scanline Ridge",
-      "Pixel Damage",
-      "Chroma Shift"
-    ],
+    "digest": null,
+    "disabled_effects": null,
+    "labels": null,
     "ledger_digest": null,
     "warmup_digest": null,
     "timing": {
@@ -37,8 +30,8 @@
         "chroma_bleed": 7.05,
         "chroma_shift": 2.62,
         "slice_glitch": 0.03,
-        "crt overlay": 0.70,
-        "moire overlay": 0.00
+        "crt overlay": 0.7,
+        "moire overlay": 0.0
       }
     },
     "live": {
