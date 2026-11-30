@@ -1,11 +1,18 @@
 {
   "pi": {
     "tuning_hash": "115a11711d039cdb",
-    "digest": null,
-    "disabled_effects": null,
-    "labels": null,
-    "ledger_digest": null,
-    "warmup_digest": null,
+    "digest": "26e04a98e011eb3979c89bfd",
+    "disabled_effects": [],
+    "labels": [
+      "ASCII Matrix",
+      "Signal Drift",
+      "Posterize",
+      "Scanline Ridge",
+      "Pixel Damage",
+      "Chroma Shift"
+    ],
+    "ledger_digest": "3e516be3cf6de7e3f31cae00",
+    "warmup_digest": "ba3557c4f70739fcfbb01e30",
     "timing": {
       "sum_effects_ms": 75.27,
       "whole_pipeline_ms": {
