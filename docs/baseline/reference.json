@@ -1,0 +1,68 @@
+{
+  "pi": {
+    "tuning_hash": "115a11711d039cdb",
+    "digest": "26e04a98e011eb3979c89bfd",
+    "disabled_effects": [],
+    "labels": [
+      "ASCII Matrix",
+      "Signal Drift",
+      "Posterize",
+      "Scanline Ridge",
+      "Pixel Damage",
+      "Chroma Shift"
+    ],
+    "ledger_digest": null,
+    "warmup_digest": null,
+    "timing": {
+      "sum_effects_ms": 75.27,
+      "whole_pipeline_ms": {
+        "1023": 86.57,
+        "512": 56.27,
+        "0": 0.73
+      },
+      "effects_mean_ms": {
+        "scanline_ridge": 13.06,
+        "pixellation": 0.62,
+        "vertical_roll": 0.08,
+        "signal_drift": 1.44,
+        "fisheye": 8.01,
+        "contour_ripple": 5.32,
+        "melt": 16.06,
+        "data_mosh": 0.22,
+        "packet_corruption": 1.36,
+        "block_shuffle": 0.22,
+        "ascii_matrix": 7.59,
+        "bitwise_databend": 2.59,
+        "posterize": 8.29,
+        "chroma_bleed": 7.05,
+        "chroma_shift": 2.62,
+        "slice_glitch": 0.03,
+        "crt overlay": 0.70,
+        "moire overlay": 0.00
+      }
+    },
+    "live": {
+      "fps_max": null,
+      "fps_idle": null,
+      "rss_max_mb": null,
+      "rss_idle_mb": null,
+      "temp_max_c": null,
+      "temp_idle_c": null
+    }
+  },
+  "sandbox": {
+    "tuning_hash": "115a11711d039cdb",
+    "digest": "d84ed20a07e6e5b9f6b05560",
+    "disabled_effects": [],
+    "labels": [
+      "ASCII Matrix",
+      "Signal Drift",
+      "Posterize",
+      "Scanline Ridge",
+      "Pixel Damage",
+      "Chroma Shift"
+    ],
+    "ledger_digest": "3e516be3cf6de7e3f31cae00",
+    "warmup_digest": "52085fa024a839a02323b545"
+  }
+}

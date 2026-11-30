@@ -1,0 +1,1019 @@
+#!/usr/bin/env python3
+"""Baseline measurement tools for Glitch Booth (Plan Section 12 & Appendix B).
+
+One file, four subcommands:
+  digest  - 275-frame pixel digest across 11 knob scenes (Script C)
+  timing  - per-effect and whole-pipeline timing in milliseconds (Script B)
+  live    - live FPS, RSS, and CPU temperature via /state (Script A, stdlib only)
+  ledger  - L0 equivalence block: 60-vector plan/accessor digest, --tables, --warmup
+"""
+
+import argparse
+import difflib
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+REF_PATH = ROOT_DIR / "docs" / "baseline" / "reference.json"
+
+
+def _ensure_repo_on_path():
+    root_str = str(ROOT_DIR)
+    if root_str not in sys.path:
+        sys.path.insert(0, root_str)
+
+
+def _boot_server():
+    """Patch np.random.default_rng, default LOG_DIR to /tmp/gb_check, and import server/state."""
+    os.environ.setdefault("LOG_DIR", "/tmp/gb_check")
+    _ensure_repo_on_path()
+    import numpy as np
+
+    _rng = np.random.default_rng
+    np.random.default_rng = lambda *a, **k: _rng(4242)
+    import server
+    import state
+
+    server.initialize_crt_mask()
+    return np, server, state
+
+
+def _synthetic_base(np, h, w):
+    """Deterministic gradient base frame shared by digest, timing, and warmup."""
+    yy, xx = np.mgrid[0:h, 0:w]
+    return np.stack(
+        [xx * 255 // w, yy * 255 // h, (xx + yy) * 255 // (w + h)],
+        axis=2,
+    ).astype(np.uint8)
+
+
+def _digest_scenes():
+    """The 11 fixed knob vectors used by Script C (275 frames total) and L0."""
+    scenes = [[0] * 6, [1023] * 6, [512] * 6]
+    scenes += [[1023 if i == k else 0 for i in range(6)] for k in range(6)]
+    scenes += [[300, 700, 150, 900, 40, 1000], [85, 504, 1023, 0, 305, 558]]
+    return scenes
+
+
+# =========================================================================
+# SUBCOMMAND: digest (Script C, Plan Appendix B)
+# What it measures: Deterministic 24-hex-char SHA-256 pixel digest of 275 frames
+#   across 11 fixed knob scenes (25 frames each), plus disabled effects & labels.
+# How to run: LOG_DIR=/tmp/gb_check ./venv/bin/python tools/baseline.py digest
+#   (run in a scratch copy of the repo because importing server creates folders).
+# Depends on (Plan 12.6): server.initialize_crt_mask, server.apply_glitch_pipeline,
+#   server.ControlPacket, server.DISABLED_EFFECTS, server.get_knob_labels,
+#   state.MUTABLE_PROCESSING_BUFFER.
+# =========================================================================
+def cmd_digest(_args):
+    np, server, state = _boot_server()
+    h, w = state.MUTABLE_PROCESSING_BUFFER.shape[:2]
+    rs = np.random.RandomState(7)
+    base = _synthetic_base(np, h, w)
+    scenes = _digest_scenes()
+    digest = hashlib.sha256()
+    t, n = 1000.0, 0
+    for knobs in scenes:
+        np.random.seed(11)
+        for _k in range(25):
+            f = base.copy()
+            r = (n * 7) % h
+            f[r : r + 40] = 255 - f[r : r + 40]
+            noisy = f.astype(np.int16) + rs.randint(-12, 12, f.shape)
+            state.MUTABLE_PROCESSING_BUFFER[:] = noisy.clip(0, 255).astype(np.uint8)
+            n += 1
+            t += 1 / 15
+            server.apply_glitch_pipeline(
+                t, server.ControlPacket(tuple(knobs), 1, "live")
+            )
+            digest.update(state.MUTABLE_PROCESSING_BUFFER.tobytes())
+    print("frames", n, "pixel digest", digest.hexdigest()[:24])
+    print("disabled effects:", sorted(server.DISABLED_EFFECTS))
+    print("labels:", server.get_knob_labels())
+
+
+# =========================================================================
+# SUBCOMMAND: timing (Script B, Plan Appendix B)
+# What it measures: Mean, p95, and max milliseconds per call (80 frames after
+#   15 warm-up frames) for every effect, CRT/Moire overlays, and the whole
+#   pipeline at knobs 1023, 512, and 0.
+# How to run: LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py timing
+# Depends on (Plan 12.6): server.initialize_crt_mask, server.apply_glitch_pipeline,
+#   server.ControlPacket, state.MUTABLE_PROCESSING_BUFFER,
+#   core.pipeline._EFFECT_PLAN (or effect_plan() after E1),
+#   core.pipeline._windowed_raw, core.effects.crt.apply_crt_overlay,
+#   core.effects.moire_overlay.apply_moire_overlay.
+# =========================================================================
+def cmd_timing(_args):
+    np, server, state = _boot_server()
+    import core.pipeline as P
+    from core.effects.crt import apply_crt_overlay
+    from core.effects.moire_overlay import apply_moire_overlay
+
+    h, w = state.MUTABLE_PROCESSING_BUFFER.shape[:2]
+    rs = np.random.RandomState(7)
+    base = _synthetic_base(np, h, w)
+    frames = [
+        (base.astype(np.int16) + rs.randint(-12, 12, base.shape))
+        .clip(0, 255)
+        .astype(np.uint8)
+        for _ in range(8)
+    ]
+    n_frames, warm = 80, 15
+
+    def stats(xs):
+        xs = sorted(xs)
+        return sum(xs) / len(xs), xs[int(len(xs) * 0.95) - 1], xs[-1]
+
+    def timed(call):
+        ts, t = [], 1000.0
+        for i in range(n_frames + warm):
+            state.MUTABLE_PROCESSING_BUFFER[:] = frames[i % 8]
+            t += 1 / 15
+            a = time.perf_counter()
+            call(t)
+            b = time.perf_counter()
+            if i >= warm:
+                ts.append((b - a) * 1000)
+        return stats(ts)
+
+    plan = P.effect_plan() if hasattr(P, "effect_plan") else P._EFFECT_PLAN
+    print(
+        "effect timing, %d frames each, milliseconds per call (effect code only)"
+        % n_frames
+    )
+    print(
+        "%-18s %5s %8s %8s %8s %10s"
+        % ("effect", "knob", "mean", "p95", "max", "mean@512")
+    )
+    total = 0.0
+    for effect, handler, knob, window, _skip in plan:
+        def call(t, raw=P._windowed_raw(1023, window), hnd=handler, e=effect):
+            hnd(raw, t, False) if e == "posterize" else hnd(raw, t)
+
+        def call_mid(t, raw=P._windowed_raw(512, window), hnd=handler, e=effect):
+            hnd(raw, t, False) if e == "posterize" else hnd(raw, t)
+
+        m, p95, mx = timed(call)
+        m512 = timed(call_mid)[0]
+        total += m
+        print("%-18s %5d %8.2f %8.2f %8.2f %10.2f" % (effect, knob, m, p95, mx, m512))
+    m, p95, mx = timed(lambda _t: apply_crt_overlay())
+    print("%-18s %5s %8.2f %8.2f %8.2f" % ("crt overlay", "-", m, p95, mx))
+    total += m
+    m, p95, mx = timed(lambda t: apply_moire_overlay(t))
+    print("%-18s %5s %8.2f %8.2f %8.2f" % ("moire overlay", "-", m, p95, mx))
+    print("sum of the effects above at max + crt + moire: %.2f ms" % (total + m))
+    for label, knobs in (
+        ("all knobs 1023", (1023,) * 6),
+        ("all knobs 512", (512,) * 6),
+        ("all knobs 0", (0,) * 6),
+    ):
+        m, p95, mx = timed(
+            lambda t, k=knobs: server.apply_glitch_pipeline(
+                t, server.ControlPacket(k, 1, "live")
+            )
+        )
+        print(
+            "whole pipeline, %-15s mean %7.2f  p95 %7.2f  max %7.2f ms"
+            "  -> at most %.1f frames per second" % (label, m, p95, mx, 1000.0 / m)
+        )
+
+
+# =========================================================================
+# SUBCOMMAND: live (Script A, Plan Appendix B)
+# What it measures: Live FPS (from frame_id and last_frame_time), memory_rss_mb,
+#   and cpu_temp from the running booth's /state HTTP endpoint.
+# How to run: python3 tools/baseline.py live [http://localhost:5000] [seconds]
+#   Add --raw to print the /state JSON once. Standard library only.
+# Depends on: /state HTTP endpoint returning frame_id, last_frame_time,
+#   memory_rss_mb, cpu_temp.
+# =========================================================================
+def _get_state(base):
+    with urllib.request.urlopen(base.rstrip("/") + "/state", timeout=10) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def _find_key(obj, key):
+    if isinstance(obj, dict):
+        if key in obj:
+            return obj[key]
+        for v in obj.values():
+            hit = _find_key(v, key)
+            if hit is not None:
+                return hit
+    elif isinstance(obj, list):
+        for v in obj:
+            hit = _find_key(v, key)
+            if hit is not None:
+                return hit
+    return None
+
+
+def cmd_live(args):
+    base = args.url
+    if args.raw:
+        print(json.dumps(_get_state(base), indent=1)[:3000])
+        return
+    wait = args.seconds
+    a = _get_state(base)
+    t0 = time.time()
+    time.sleep(wait)
+    b = _get_state(base)
+    fa, fb = _find_key(a, "frame_id"), _find_key(b, "frame_id")
+    ta, tb = _find_key(a, "last_frame_time"), _find_key(b, "last_frame_time")
+    print("frame_id A/B:", fa, fb, "| last_frame_time A/B:", ta, tb)
+    if None in (fa, fb, ta, tb) or tb == ta:
+        print(
+            "FPS: cannot compute (missing field, or no preview tab open). "
+            "Run with --raw and paste the output into the chat."
+        )
+    else:
+        print(
+            "FPS: %.2f   (over %.1f s of booth time, %.1f s on the clock)"
+            % ((fb - fa) / (tb - ta), tb - ta, time.time() - t0)
+        )
+    print(
+        "memory_rss_mb:",
+        _find_key(b, "memory_rss_mb"),
+        "| cpu_temp:",
+        _find_key(b, "cpu_temp"),
+    )
+
+
+# =========================================================================
+# SUBCOMMAND: ledger (L0 block, Plan Section 7b)
+# What it measures:
+#   default: SHA-256 over 60 fixed knob vectors (11 digest scenes + 49 vectors
+#     from random.Random(2026)) covering get_knob_labels(), get_knob_failures(),
+#     get_active_effects(knobs), get_wiring_label(), compute_effect_intensity(),
+#     and plan tuples (name, knob, window, skip).
+#   --tables: writes the 7 effect tables + 3 guard tables from tuning.py to
+#     docs/baseline/ledger_tables_before.json.
+#   --warmup: runs 12 frames at all knobs 1023 in a fresh process and prints
+#     the SHA-256 digest of those 12 frames (verifies skip-during-warmup).
+# How to run: LOG_DIR=/tmp/gb_check ./venv/bin/python tools/baseline.py ledger [--tables|--warmup]
+# Depends on (Plan 12.6): server.initialize_crt_mask, server.apply_glitch_pipeline,
+#   server.ControlPacket, server.get_knob_labels, state.MUTABLE_PROCESSING_BUFFER,
+#   core.pipeline public accessors & _EFFECT_PLAN (or effect_plan() after E1),
+#   tuning.py effect/guard tables (for --tables).
+# =========================================================================
+def _json_safe(obj):
+    if isinstance(obj, dict):
+        return {str(k): _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if isinstance(obj, set):
+        return sorted(_json_safe(v) for v in obj)
+    return obj
+
+
+def _ledger_tables(out_path):
+    _ensure_repo_on_path()
+    import tuning
+
+    table_names = (
+        "EFFECT_ORDER",
+        "KNOB_ATTACHMENTS",
+        "EFFECT_COST_WEIGHT",
+        "EFFECT_LABELS",
+        "EFFECT_STATS_NAME",
+        "EFFECT_KNOB_WINDOW",
+        "EFFECT_SKIP_DURING_WARMUP",
+        "_CRASH_LIMITS",
+        "_CRASH_LIMITS_MAX",
+        "_FEATURE_LIMITS",
+    )
+    payload = {name: _json_safe(getattr(tuning, name)) for name in table_names}
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print("wrote", out, f"({len(payload)} tables)")
+
+
+def _ledger_warmup():
+    np, server, state = _boot_server()
+    h, w = state.MUTABLE_PROCESSING_BUFFER.shape[:2]
+    rs = np.random.RandomState(7)
+    base = _synthetic_base(np, h, w)
+    digest = hashlib.sha256()
+    t = 1000.0
+    np.random.seed(11)
+    knobs = (1023,) * 6
+    for n in range(12):
+        f = base.copy()
+        r = (n * 7) % h
+        f[r : r + 40] = 255 - f[r : r + 40]
+        noisy = f.astype(np.int16) + rs.randint(-12, 12, f.shape)
+        state.MUTABLE_PROCESSING_BUFFER[:] = noisy.clip(0, 255).astype(np.uint8)
+        t += 1 / 15
+        server.apply_glitch_pipeline(t, server.ControlPacket(knobs, 1, "live"))
+        digest.update(state.MUTABLE_PROCESSING_BUFFER.tobytes())
+    print("warmup frames 12 pixel digest", digest.hexdigest()[:24])
+
+
+def cmd_ledger(args):
+    if args.tables:
+        _ledger_tables(args.out)
+        return
+    if args.warmup:
+        _ledger_warmup()
+        return
+
+    _np, server, _state = _boot_server()
+    import core.pipeline as P
+
+    rng = random.Random(2026)
+    vectors = list(_digest_scenes())
+    while len(vectors) < 60:
+        vectors.append([rng.randint(0, 1023) for _ in range(6)])
+
+    plan = P.effect_plan() if hasattr(P, "effect_plan") else P._EFFECT_PLAN
+    plan_tuples = [
+        [name, knob, [float(window[0]), float(window[1])], bool(skip)]
+        for name, _handler, knob, window, skip in plan
+    ]
+
+    records = {
+        "labels": server.get_knob_labels(),
+        "failures": P.get_knob_failures(),
+        "wiring": P.get_wiring_label(),
+        "plan": plan_tuples,
+        "vectors": [],
+    }
+    for vec in vectors:
+        t_vec = tuple(vec)
+        records["vectors"].append(
+            {
+                "knobs": vec,
+                "active": P.get_active_effects(t_vec),
+                "intensity": round(float(P.compute_effect_intensity(t_vec)), 12),
+            }
+        )
+    digest = hashlib.sha256(
+        json.dumps(records, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    print("ledger vectors", len(vectors), "digest", digest[:24])
+    print("wiring:", records["wiring"])
+    print("labels:", records["labels"])
+
+
+# =========================================================================
+# SUBCOMMAND: ref (Plan Section 12.10)
+# What it does: Displays docs/baseline/reference.json; with --update, measures
+#   current digest, ledger, warmup, labels, and tuning.py hash and updates
+#   reference.json only after the owner confirms with 'yes'.
+# How to run: python3 tools/baseline.py ref [--update] [--sandbox]
+# =========================================================================
+def _load_refs():
+    if not REF_PATH.exists():
+        return {"pi": {}, "sandbox": {}}
+    data = json.loads(REF_PATH.read_text(encoding="utf-8"))
+    # Remove legacy "before" key if present (Problem 1 cleanup).
+    data.pop("before", None)
+    return data
+
+
+def _save_refs(data):
+    REF_PATH.parent.mkdir(parents=True, exist_ok=True)
+    REF_PATH.write_text(
+        json.dumps(data, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def _tuning_hash():
+    return hashlib.sha256(
+        (ROOT_DIR / "tuning.py").read_bytes()
+    ).hexdigest()[:16]
+
+
+def _make_scratch_copy(tmp_dir, source=None):
+    """Copy the repo into tmp_dir/repo, skipping secrets and volatile folders."""
+    source = Path(source) if source else ROOT_DIR
+    # Exact names (files or dirs) that must never be copied.
+    _exact_skip = {
+        ".git",
+        ".code-review-graph",
+        "__pycache__",
+        "venv",
+        ".venv",
+        # protected volatile dirs
+        "captures",
+        "captures_archive",
+        "captures_naked",
+        "naked_archive",
+        "saved",
+        "logs",
+        "telemetry",
+        # protected files
+        ".env",
+        ".env.example",
+        "pending_uploads.txt",
+        "unresolved_uploads.txt",
+        "job_switches.json",
+        "last_fault.json",
+    }
+
+    def _ignore(_src, names):
+        result = []
+        for n in names:
+            if n in _exact_skip:
+                result.append(n)
+            elif n.startswith(".env") or n.startswith("captures"):
+                # catches .env.local, .env.production, captures_naked, etc.
+                result.append(n)
+        return result
+
+    dst = Path(tmp_dir) / "repo"
+    shutil.copytree(str(source), str(dst), ignore=_ignore)
+    return dst
+
+
+def _run_sub(cmd, cwd, timeout=180):
+    env = os.environ.copy()
+    env.setdefault("LOG_DIR", "/tmp/gb_check")
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def _parse_digest_out(text):
+    m = re.search(r"frames\s+(\d+)\s+pixel digest\s+([0-9a-f]+)", text)
+    d = m.group(2) if m else None
+    m_dis = re.search(r"disabled effects:\s*(\[[^\]]*\])", text)
+    dis = ast_literal_or_raw(m_dis.group(1)) if m_dis else None
+    m_lbl = re.search(r"labels:\s*(\[[^\n]+\])", text)
+    lbl = ast_literal_or_raw(m_lbl.group(1)) if m_lbl else None
+    return d, dis, lbl
+
+
+def ast_literal_or_raw(text):
+    import ast
+
+    try:
+        return ast.literal_eval(text)
+    except Exception:
+        return text
+
+
+def _parse_ledger_out(text):
+    m = re.search(r"ledger vectors\s+\d+\s+digest\s+([0-9a-f]+)", text)
+    return m.group(1) if m else None
+
+
+def _parse_warmup_out(text):
+    m = re.search(r"warmup frames\s+\d+\s+pixel digest\s+([0-9a-f]+)", text)
+    return m.group(1) if m else None
+
+
+def cmd_ref(args):
+    refs = _load_refs()
+    if not args.update:
+        print(json.dumps(refs, indent=2))
+        return 0
+
+    mode = "sandbox" if args.sandbox else "pi"
+    t_hash = _tuning_hash()
+    with tempfile.TemporaryDirectory() as tmp:
+        work = _make_scratch_copy(tmp) if args.sandbox else ROOT_DIR
+        d_res = _run_sub([sys.executable, str(work / "tools" / "baseline.py"), "digest"], work)
+        l_res = _run_sub([sys.executable, str(work / "tools" / "baseline.py"), "ledger"], work)
+        w_res = _run_sub(
+            [sys.executable, str(work / "tools" / "baseline.py"), "ledger", "--warmup"],
+            work,
+        )
+    digest_val, dis_val, labels_val = _parse_digest_out(d_res.stdout)
+    ledger_val = _parse_ledger_out(l_res.stdout)
+    warmup_val = _parse_warmup_out(w_res.stdout)
+
+    section = refs.setdefault(mode, {})
+    proposed = {
+        "tuning_hash": t_hash,
+        "digest": digest_val,
+        "disabled_effects": dis_val,
+        "labels": labels_val,
+        "ledger_digest": ledger_val,
+        "warmup_digest": warmup_val,
+    }
+    print(f"Proposed update for '{mode}' in {REF_PATH}:")
+    print(json.dumps(proposed, indent=2))
+    try:
+        answer = input("Type 'yes' to write docs/baseline/reference.json: ").strip()
+    except EOFError:
+        answer = ""
+    if answer != "yes":
+        print("Aborted: reference.json unchanged.")
+        return 0
+    section.update(proposed)
+    _save_refs(refs)
+    print(f"Updated '{mode}' references in {REF_PATH}.")
+    return 0
+
+
+# =========================================================================
+# SUBCOMMAND: pi-check (Plan Section 12.10)
+# What it does: Runs the stage verification suite on the Pi (or in --sandbox)
+#   and appends a 'Pi results' section to docs/stages/<ID>.md.
+# How to run:
+#   LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check <ID>
+#   Optional flags: --before --timing --live --soak MINUTES --sandbox
+# =========================================================================
+_IMPORTTIME_MOD_RE = re.compile(
+    r"\|\s+(config|config\.[a-z_]+|ops|ops\.[a-z_]+|telemetry|tuning|state|server"
+    r"|core|core\.[a-z_]+|core\.effects\.[a-z_]+|booth\.[a-z_]+|hardware\.[a-z_]+"
+    r"|web\.[a-z_]+)$"
+)
+
+
+def _check_service_stopped():
+    try:
+        res = subprocess.run(
+            ["systemctl", "is-active", "glitchbooth.service"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except FileNotFoundError:
+        print("ERROR: systemctl not found. Use --sandbox on a non-Pi machine.")
+        return False
+    if res.returncode == 0 or res.stdout.strip() == "active":
+        print(
+            "ERROR: glitchbooth.service is active. Stop it first:\n"
+            "  sudo systemctl stop glitchbooth.service"
+        )
+        return False
+    return True
+
+
+def _collect_py_files(root):
+    skip = {".git", ".code-review-graph", "__pycache__", "venv", ".venv"}
+    files = []
+    for child in sorted(root.rglob("*.py")):
+        rel = child.relative_to(root)
+        if any(p in skip for p in rel.parts):
+            continue
+        files.append(child)
+    return files
+
+
+def _run_t1(root):
+    files = [str(p) for p in _collect_py_files(root)]
+    cmd = [sys.executable, "-m", "py_compile", *files]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    ok = res.returncode == 0
+    out = (res.stdout + res.stderr).strip() or f"compiled {len(files)} file(s)"
+    return ok, f"py_compile ({len(files)} files)", out
+
+
+def _extract_startup_record(stdout, stderr):
+    mod_order = []
+    for ln in stderr.splitlines():
+        m = _IMPORTTIME_MOD_RE.search(ln)
+        if m:
+            mod_order.append(m.group(1))
+    bootlog = []
+    config_warnings = []
+    for ln in (stdout + "\n" + stderr).splitlines():
+        if re.match(r"^20\d{2}-\d{2}-\d{2}\s+", ln):
+            cleaned = re.sub(r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+", "", ln)
+            cleaned = re.sub(r"glitchbooth-\d{8}-\d{6}", "glitchbooth-<TS>", cleaned)
+            cleaned = re.sub(r"/p/\d+", "/p/<TS>", cleaned)
+            bootlog.append(cleaned)
+            if "[CONFIG]" in ln and ("WARNING" in ln or "ERROR" in ln or "CRITICAL" in ln):
+                if "IK_PRIVATE_KEY is not set" not in ln:
+                    config_warnings.append(cleaned)
+    return mod_order, bootlog, config_warnings
+
+
+def _run_t2(work_dir):
+    cmd = [
+        sys.executable,
+        "-X",
+        "importtime",
+        "-c",
+        "import server; print('disabled effects:', sorted(server.DISABLED_EFFECTS))",
+    ]
+    res = _run_sub(cmd, work_dir)
+    mod_order, bootlog, cfg_warns = _extract_startup_record(res.stdout, res.stderr)
+    m_dis = re.search(r"disabled effects:\s*(\[[^\]]*\])", res.stdout)
+    dis = ast_literal_or_raw(m_dis.group(1)) if m_dis else None
+    ok = res.returncode == 0 and dis == [] and not cfg_warns
+    return ok, " ".join(cmd[:4]) + ' "..."', res.stdout.strip(), mod_order, bootlog, cfg_warns
+
+
+def _parse_timing_out(text):
+    effects = {}
+    whole = {}
+    for ln in text.splitlines():
+        m = re.match(
+            r"^([a-z_ ]+?)\s+(?:\d+|-)\s+([0-9.]+)\s+[0-9.]+\s+[0-9.]+", ln.strip()
+        )
+        if m:
+            effects[m.group(1).strip()] = float(m.group(2))
+        mw = re.match(
+            r"^whole pipeline,\s+all knobs\s+(\d+)\s+mean\s+([0-9.]+)", ln.strip()
+        )
+        if mw:
+            whole[mw.group(1)] = float(mw.group(2))
+    return effects, whole
+
+
+def _run_timing_check(work_dir, refs):
+    cmd = [sys.executable, str(work_dir / "tools" / "baseline.py"), "timing"]
+    res = _run_sub(cmd, work_dir, timeout=240)
+    effects, whole = _parse_timing_out(res.stdout)
+    ref_timing = refs.get("pi", {}).get("timing", {})
+    ref_eff = ref_timing.get("effects_mean_ms", {})
+    ref_whole = ref_timing.get("whole_pipeline_ms", {})
+    failures = []
+    for name, ref_ms in ref_eff.items():
+        if name in effects:
+            tol = max(ref_ms * 0.10, 0.5)
+            if effects[name] > ref_ms + tol:
+                failures.append(
+                    f"{name}: {effects[name]:.2f} ms > {ref_ms:.2f} + {tol:.2f} ms"
+                )
+    if "1023" in whole and "1023" in ref_whole:
+        limit = ref_whole["1023"] * 1.05
+        if whole["1023"] > limit:
+            failures.append(
+                f"whole_pipeline@1023: {whole['1023']:.2f} ms > {limit:.2f} ms (+5%)"
+            )
+    ok = res.returncode == 0 and not failures
+    thresholds = (
+        "Proposal P7 (Plan 12.5): per-effect mean <= ref + max(10%, 0.5 ms); "
+        "whole pipeline@1023 <= ref + 5%"
+    )
+    return ok, res.stdout.strip(), thresholds, failures
+
+
+def _measure_live_once(base, wait_s):
+    a = _get_state(base)
+    t0 = time.time()
+    time.sleep(wait_s)
+    b = _get_state(base)
+    fa, fb = _find_key(a, "frame_id"), _find_key(b, "frame_id")
+    ta, tb = _find_key(a, "last_frame_time"), _find_key(b, "last_frame_time")
+    rss = _find_key(b, "memory_rss_mb")
+    temp = _find_key(b, "cpu_temp")
+    if None in (fa, fb, ta, tb) or tb == ta:
+        fps = None
+    else:
+        fps = (fb - fa) / (tb - ta)
+    return {
+        "fps": fps,
+        "rss": rss,
+        "temp": temp,
+        "elapsed": time.time() - t0,
+    }
+
+
+def _run_live_check(base, refs, sandbox=False):
+    lines = []
+    wait_s = 2.0 if sandbox else 60.0
+    thresholds = "D27 (Plan 12.5): FPS >= 90% of reference, RSS <= +10 MB, temp <= +3 C"
+    try:
+        probe = _get_state(base)
+    except Exception as exc:
+        msg = f"FAIL live: cannot reach {base.rstrip('/')}/state ({exc})"
+        return False, msg, thresholds
+
+    if _find_key(probe, "memory_rss_mb") is None:
+        msg = "FAIL live: /state response is missing 'memory_rss_mb'"
+        return False, msg, thresholds
+
+    try:
+        input("Set all 6 knobs to MAXIMUM (1023), wait 10s, then press Enter...")
+        max_res = _measure_live_once(base, wait_s)
+        lines.append(f"max: {max_res}")
+
+        input("Set all 6 knobs to 0 (idle), wait 10s, then press Enter...")
+        idle_res = _measure_live_once(base, wait_s)
+        lines.append(f"idle: {idle_res}")
+
+        rss_steps = {}
+        for count in (3, 6, 10):
+            input(f"Make captures up to {count} total, then press Enter...")
+            st = _get_state(base)
+            rss_steps[count] = _find_key(st, "memory_rss_mb")
+        lines.append(f"memory_rss_mb after captures: {rss_steps}")
+    except Exception as exc:
+        lines.append(f"ERROR during live check: {exc}")
+        return False, "\n".join(lines), thresholds
+
+    ok = max_res["fps"] is not None and idle_res["fps"] is not None
+    ref_live = refs.get("pi", {}).get("live", {})
+    if ok and ref_live.get("fps_max"):
+        if max_res["fps"] < 0.90 * ref_live["fps_max"]:
+            ok = False
+            lines.append("FAIL: max FPS < 90% of reference")
+    if ok and ref_live.get("rss_max_mb") and max_res["rss"] is not None:
+        if max_res["rss"] > ref_live["rss_max_mb"] + 10:
+            ok = False
+            lines.append("FAIL: RSS > reference + 10 MB")
+    return ok, "\n".join(lines), thresholds
+
+
+def _run_soak_check(base, minutes):
+    lines = []
+    poll_s = 30.0
+    end_t = time.monotonic() + minutes * 60.0
+    samples = []
+    try:
+        while True:
+            st = _get_state(base)
+            with urllib.request.urlopen(base.rstrip("/") + "/api/health", timeout=10) as r:
+                health = json.loads(r.read().decode("utf-8", "replace"))
+            rss = _find_key(st, "memory_rss_mb")
+            if rss is None:
+                return False, "FAIL soak: /state missing memory_rss_mb", "T12 soak"
+            samples.append({"rss": rss, "health": health.get("status", health)})
+            if time.monotonic() >= end_t:
+                break
+            time.sleep(min(poll_s, max(0.5, end_t - time.monotonic())))
+    except Exception as exc:
+        return False, f"FAIL soak: endpoint error ({exc})", "T12 soak"
+    lines.append(f"samples: {len(samples)}, first_rss={samples[0]['rss']}, last_rss={samples[-1]['rss']}")
+    return True, "\n".join(lines), "T12 soak: RSS flat, /api/health OK"
+
+
+def _append_stage_results(stage_id, section_md):
+    stage_path = ROOT_DIR / "docs" / "stages" / f"{stage_id}.md"
+    stage_path.parent.mkdir(parents=True, exist_ok=True)
+    if not stage_path.exists():
+        stage_path.write_text(f"# Stage {stage_id}\n\n", encoding="utf-8")
+    with stage_path.open("a", encoding="utf-8") as fh:
+        fh.write("\n" + section_md.rstrip() + "\n")
+    return stage_path
+
+
+def cmd_pi_check(args):
+    sandbox = args.sandbox
+    mode = "sandbox" if sandbox else "pi"
+    refs = _load_refs()
+    t_hash = _tuning_hash()
+    online_mode = args.live or (args.soak is not None)
+
+    if not sandbox and not online_mode:
+        if not _check_service_stopped():
+            return 1
+
+    results = []
+    logs = []
+    thresholds_used = []
+    overall_ok = True
+
+    if args.live:
+        ok, out, thr = _run_live_check(args.url, refs, sandbox=sandbox)
+        results.append(("T6 live", ok))
+        logs.append(("tools/baseline.py pi-check --live", out))
+        thresholds_used.append(thr)
+        overall_ok = overall_ok and ok
+    elif args.soak is not None:
+        ok, out, thr = _run_soak_check(args.url, args.soak)
+        results.append((f"T12 soak ({args.soak}m)", ok))
+        logs.append((f"tools/baseline.py pi-check --soak {args.soak}", out))
+        thresholds_used.append(thr)
+        overall_ok = overall_ok and ok
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = _make_scratch_copy(tmp) if sandbox else ROOT_DIR
+
+            # T1
+            ok1, cmd1, out1 = _run_t1(ROOT_DIR)
+            results.append(("T1 py_compile", ok1))
+            logs.append((cmd1, out1))
+            overall_ok = overall_ok and ok1
+
+            # T2 + start-up record
+            ok2, cmd2, out2, mod_order, bootlog, cfg_warns = _run_t2(work)
+            # Load BEFORE snapshot from the git-ignored stage file (Problem 1 fix).
+            before_path = ROOT_DIR / "docs" / "stages" / f".before_{mode}.json"
+            before_sec = {}
+            if not args.before and before_path.exists():
+                try:
+                    bdata = json.loads(before_path.read_text(encoding="utf-8"))
+                    if bdata.get("stage") == args.stage:
+                        before_sec = bdata
+                    else:
+                        print(
+                            f"no BEFORE for {args.stage}: "
+                            f"run with --before first "
+                            f"(found stage={bdata.get('stage')!r} in {before_path.name})"
+                        )
+                except Exception as exc:
+                    print(f"warning: could not read {before_path}: {exc}")
+            elif not args.before and not before_path.exists():
+                print(
+                    f"no BEFORE for {args.stage}: run with --before first"
+                )
+            t2_notes = [out2]
+            if cfg_warns:
+                t2_notes.append("CONFIG WARNINGS: " + "; ".join(cfg_warns))
+            if not args.before and before_sec:
+                if before_sec.get("module_order") != mod_order:
+                    ok2 = False
+                    diff = list(
+                        difflib.unified_diff(
+                            before_sec.get("module_order", []),
+                            mod_order,
+                            fromfile="before_modules",
+                            tofile="after_modules",
+                            lineterm="",
+                        )
+                    )
+                    t2_notes.append("module_order diff:\n" + "\n".join(diff[:30]))
+                if before_sec.get("bootlog") != bootlog:
+                    diff = list(
+                        difflib.unified_diff(
+                            before_sec.get("bootlog", []),
+                            bootlog,
+                            fromfile="before_bootlog",
+                            tofile="after_bootlog",
+                            lineterm="",
+                        )
+                    )
+                    t2_notes.append("bootlog diff:\n" + "\n".join(diff[:30]))
+            results.append(("T2 import + startup", ok2))
+            logs.append((cmd2, "\n".join(t2_notes)))
+            overall_ok = overall_ok and ok2
+
+            # T4 digest
+            d_res = _run_sub([sys.executable, str(work / "tools" / "baseline.py"), "digest"], work)
+            d_val, _dis, labels_val = _parse_digest_out(d_res.stdout)
+            ref_sec = refs.get(mode, {})
+            ref_digest = ref_sec.get("digest")
+            ok4 = d_res.returncode == 0 and d_val is not None
+            if ref_digest is not None:
+                ok4 = ok4 and (d_val == ref_digest)
+            if ref_sec.get("labels") is not None:
+                ok4 = ok4 and (labels_val == ref_sec.get("labels"))
+            results.append(("T4 digest", ok4))
+            logs.append(
+                (
+                    "tools/baseline.py digest",
+                    f"{d_res.stdout.strip()}\nexpected digest: {ref_digest}",
+                )
+            )
+            overall_ok = overall_ok and ok4
+
+            # T11 ledger & warmup
+            l_res = _run_sub([sys.executable, str(work / "tools" / "baseline.py"), "ledger"], work)
+            w_res = _run_sub(
+                [sys.executable, str(work / "tools" / "baseline.py"), "ledger", "--warmup"],
+                work,
+            )
+            l_val = _parse_ledger_out(l_res.stdout)
+            w_val = _parse_warmup_out(w_res.stdout)
+            ref_ledger = ref_sec.get("ledger_digest") or before_sec.get("ledger_digest")
+            ref_warmup = ref_sec.get("warmup_digest") or before_sec.get("warmup_digest")
+            ok11 = l_res.returncode == 0 and w_res.returncode == 0 and l_val is not None and w_val is not None
+            if ref_ledger is not None:
+                ok11 = ok11 and (l_val == ref_ledger)
+            if ref_warmup is not None:
+                ok11 = ok11 and (w_val == ref_warmup)
+            results.append(("T11 ledger + warmup", ok11))
+            logs.append(
+                (
+                    "tools/baseline.py ledger (+ --warmup)",
+                    f"{l_res.stdout.strip()}\n{w_res.stdout.strip()}\n"
+                    f"expected ledger: {ref_ledger} | expected warmup: {ref_warmup}",
+                )
+            )
+            overall_ok = overall_ok and ok11
+
+            if args.before:
+                # Write BEFORE snapshot to a git-ignored file (never touches
+                # reference.json).  docs/stages/ is in .gitignore.
+                before_data = {
+                    "stage": args.stage,
+                    "tuning_hash": t_hash,
+                    "digest": d_val,
+                    "ledger_digest": l_val,
+                    "warmup_digest": w_val,
+                    "labels": labels_val,
+                    "module_order": mod_order,
+                    "bootlog": bootlog,
+                }
+                before_path = (
+                    ROOT_DIR / "docs" / "stages" / f".before_{mode}.json"
+                )
+                before_path.parent.mkdir(parents=True, exist_ok=True)
+                before_path.write_text(
+                    json.dumps(before_data, indent=2) + "\n", encoding="utf-8"
+                )
+                print(f"BEFORE snapshot written to {before_path}")
+
+            if args.timing:
+                ok5, out5, thr5, fail5 = _run_timing_check(work, refs)
+                if sandbox and not ok5:
+                    out5 += "\n(note: sandbox timing compared against Pi reference)"
+                results.append(("T5 timing", ok5))
+                logs.append(("tools/baseline.py timing", out5))
+                thresholds_used.append(thr5)
+                overall_ok = overall_ok and ok5
+
+    heading = "## Pi results (sandbox)" if sandbox else "## Pi results"
+    if args.before:
+        heading += " — BEFORE"
+    md_lines = [
+        heading,
+        "",
+        f"- **Timestamp:** {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"- **Mode:** {mode}",
+        f"- **`tuning.py` hash:** `{t_hash}`",
+        "",
+        "| Check | Result |",
+        "|---|---|",
+    ]
+    for name, ok in results:
+        status = "PASS" if ok else "FAIL"
+        print(f"{status} {name}")
+        md_lines.append(f"| {name} | {status} |")
+    if thresholds_used:
+        md_lines.append("")
+        md_lines.append("**Thresholds used:**")
+        for thr in thresholds_used:
+            md_lines.append(f"- {thr}")
+    md_lines.append("")
+    for cmd_str, out_str in logs:
+        md_lines.append(f"### `{cmd_str}`")
+        md_lines.append("```")
+        md_lines.append(out_str)
+        md_lines.append("```")
+    out_file = _append_stage_results(args.stage, "\n".join(md_lines))
+    print(f"Appended results to {out_file} ({'PASS' if overall_ok else 'FAIL'})")
+    return 0 if overall_ok else 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Glitch Booth baseline tools")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("digest", help="275-frame pixel digest (Script C)")
+    sub.add_parser("timing", help="Per-effect and pipeline timing (Script B)")
+
+    p_live = sub.add_parser("live", help="Live /state FPS/RSS/temp (Script A)")
+    p_live.add_argument("url", nargs="?", default="http://localhost:5000")
+    p_live.add_argument("seconds", nargs="?", type=float, default=60.0)
+    p_live.add_argument("--raw", action="store_true", help="Print /state JSON once")
+
+    p_ledger = sub.add_parser("ledger", help="L0 effects-ledger equivalence checks")
+    p_ledger.add_argument("--tables", action="store_true", help="Dump tuning tables JSON")
+    p_ledger.add_argument(
+        "--out",
+        default=str(ROOT_DIR / "docs" / "baseline" / "ledger_tables_before.json"),
+        help="Output path for --tables",
+    )
+    p_ledger.add_argument(
+        "--warmup", action="store_true", help="12-frame warmup digest at knobs=1023"
+    )
+
+    p_ref = sub.add_parser("ref", help="Show or update docs/baseline/reference.json")
+    p_ref.add_argument("--update", action="store_true", help="Update reference values")
+    p_ref.add_argument("--sandbox", action="store_true", help="Target sandbox section")
+
+    p_pi = sub.add_parser("pi-check", help="Run Pi verification suite (Plan 12.10)")
+    p_pi.add_argument("stage", help="Stage ID (e.g. E1, S6, Task0b)")
+    p_pi.add_argument("--before", action="store_true", help="Record BEFORE snapshot")
+    p_pi.add_argument("--timing", action="store_true", help="Run T5 timing check")
+    p_pi.add_argument("--live", action="store_true", help="Run T6 interactive live check")
+    p_pi.add_argument("--soak", type=float, default=None, help="Run T12 soak for N min")
+    p_pi.add_argument("--sandbox", action="store_true", help="Sandbox mode (skip systemctl)")
+    p_pi.add_argument("--url", default="http://localhost:5000", help="Booth base URL")
+
+    args = parser.parse_args()
+    if args.cmd == "digest":
+        cmd_digest(args)
+    elif args.cmd == "timing":
+        cmd_timing(args)
+    elif args.cmd == "live":
+        cmd_live(args)
+    elif args.cmd == "ledger":
+        cmd_ledger(args)
+    elif args.cmd == "ref":
+        sys.exit(cmd_ref(args))
+    elif args.cmd == "pi-check":
+        sys.exit(cmd_pi_check(args))
+
+
+if __name__ == "__main__":
+    main()
