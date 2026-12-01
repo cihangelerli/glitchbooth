@@ -1,6 +1,6 @@
 {
   "pi": {
-    "tuning_hash": "115a11711d039cdb",
+    "tuning_hash": "e5beba032cba099a",
     "digest": "26e04a98e011eb3979c89bfd",
     "disabled_effects": [],
     "labels": [
@@ -42,16 +42,16 @@
       }
     },
     "live": {
-      "fps_max": null,
-      "fps_idle": null,
-      "rss_max_mb": null,
-      "rss_idle_mb": null,
-      "temp_max_c": null,
-      "temp_idle_c": null
+      "fps_max": 5.5,
+      "fps_idle": 14.9,
+      "rss_max_mb": 331.14,
+      "rss_idle_mb": 331.55,
+      "temp_max_c": 62.0,
+      "temp_idle_c": 59.8
     }
   },
   "sandbox": {
-    "tuning_hash": "115a11711d039cdb",
+    "tuning_hash": "e5beba032cba099a",
     "digest": "d84ed20a07e6e5b9f6b05560",
     "disabled_effects": [],
     "labels": [
