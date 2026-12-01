@@ -5,7 +5,7 @@ One file, four subcommands:
   digest  - 275-frame pixel digest across 11 knob scenes (Script C)
   timing  - per-effect and whole-pipeline timing in milliseconds (Script B)
   live    - live FPS, RSS, and CPU temperature via /state (Script A, stdlib only)
-  ledger  - L0 equivalence block: 60-vector plan/accessor digest, --tables, --warmup
+  ledger  - L0 equivalence block: 60-vector plan/accessor digest, --warmup
 """
 
 import argparse
@@ -13,11 +13,13 @@ import ast
 import difflib
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import random
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -260,49 +262,13 @@ def cmd_live(args):
 #     from random.Random(2026)) covering get_knob_labels(), get_knob_failures(),
 #     get_active_effects(knobs), get_wiring_label(), compute_effect_intensity(),
 #     and plan tuples (name, knob, window, skip).
-#   --tables: writes the 7 effect tables + 3 guard tables from tuning.py to
-#     docs/baseline/ledger_tables_before.json.
 #   --warmup: runs 12 frames at all knobs 1023 in a fresh process and prints
 #     the SHA-256 digest of those 12 frames (verifies skip-during-warmup).
-# How to run: LOG_DIR=/tmp/gb_check ./venv/bin/python tools/baseline.py ledger [--tables|--warmup]
+# How to run: LOG_DIR=/tmp/gb_check ./venv/bin/python tools/baseline.py ledger [--warmup]
 # Depends on (Plan 12.6): server.initialize_crt_mask, server.apply_glitch_pipeline,
 #   server.ControlPacket, server.get_knob_labels, state.MUTABLE_PROCESSING_BUFFER,
-#   core.pipeline public accessors & _EFFECT_PLAN (or effect_plan() after E1),
-#   tuning.py effect/guard tables (for --tables).
+#   core.pipeline public accessors & _EFFECT_PLAN (or effect_plan() after E1).
 # =========================================================================
-def _json_safe(obj):
-    if isinstance(obj, dict):
-        return {str(k): _json_safe(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [_json_safe(v) for v in obj]
-    if isinstance(obj, set):
-        return sorted(_json_safe(v) for v in obj)
-    return obj
-
-
-def _ledger_tables(out_path):
-    _ensure_repo_on_path()
-    import tuning
-
-    table_names = (
-        "EFFECT_ORDER",
-        "KNOB_ATTACHMENTS",
-        "EFFECT_COST_WEIGHT",
-        "EFFECT_LABELS",
-        "EFFECT_STATS_NAME",
-        "EFFECT_KNOB_WINDOW",
-        "EFFECT_SKIP_DURING_WARMUP",
-        "_CRASH_LIMITS",
-        "_CRASH_LIMITS_MAX",
-        "_FEATURE_LIMITS",
-    )
-    payload = {name: _json_safe(getattr(tuning, name)) for name in table_names}
-    out = Path(out_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print("wrote", out, f"({len(payload)} tables)")
-
-
 def _ledger_warmup():
     np, server, state = _boot_server()
     h, w = state.MUTABLE_PROCESSING_BUFFER.shape[:2]
@@ -325,9 +291,6 @@ def _ledger_warmup():
 
 
 def cmd_ledger(args):
-    if args.tables:
-        _ledger_tables(args.out)
-        return
     if args.warmup:
         _ledger_warmup()
         return
@@ -510,7 +473,7 @@ def _ref_diff_value(value):
     return "<null>" if value is None else str(value)
 
 
-def _latest_passing_result(stage_id, mode):
+def _latest_pi_result(stage_id, mode, allow_failed=False):
     result_dir = ROOT_DIR / "docs" / "stages"
     matches = []
     if not result_dir.exists():
@@ -521,15 +484,16 @@ def _latest_passing_result(stage_id, mode):
         except Exception:
             continue
         if (
-            data.get("passed") is True
-            and data.get("stage") == stage_id
+            data.get("stage") == stage_id
             and data.get("mode") == mode
+            and (allow_failed or data.get("passed") is True)
         ):
             matches.append((path.stat().st_mtime_ns, path, data))
     if not matches:
         return None
     _mtime, path, data = max(matches, key=lambda item: item[0])
-    return data.get("values", {}), f"latest passing pi-check result {path.name}"
+    status = "passed" if data.get("passed") is True else "failed"
+    return data.get("values", {}), f"latest {status} pi-check result {path.name}"
 
 
 def _load_stage_before(stage_id, mode):
@@ -578,12 +542,15 @@ def cmd_ref(args):
     if not args.stage:
         print(
             "Ref update refused: a stage ID is required.\n"
-            "Usage: tools/baseline.py ref --update <ID> [--sandbox]"
+            "Usage: tools/baseline.py ref --update <ID> [--allow-failed] "
+            "[--sandbox]"
         )
         return 1
 
     mode = "sandbox" if args.sandbox else "pi"
-    result = _latest_passing_result(args.stage, mode)
+    result = _latest_pi_result(
+        args.stage, mode, allow_failed=args.allow_failed
+    )
     if result is not None:
         candidate, source = result
     else:
@@ -592,7 +559,8 @@ def cmd_ref(args):
             print(
                 f"Ref update refused: no latest passing pi-check result and no "
                 f".before_{mode}.json for stage '{args.stage}'. "
-                "Run the matching pi-check --before or passing pi-check first."
+                "Run the matching pi-check --before or passing pi-check first, "
+                "or pass --allow-failed to use the latest failed result."
             )
             return 1
         candidate, source = before
@@ -726,11 +694,26 @@ def _run_t1(root):
 
 
 def _extract_startup_record(stdout, stderr):
-    mod_order = []
+    importtime_order = []
     for ln in stderr.splitlines():
         m = _IMPORTTIME_MOD_RE.search(ln)
         if m:
-            mod_order.append(m.group(1))
+            importtime_order.append(m.group(1))
+
+    sys_modules_order = None
+    order_match = re.search(
+        r"^GB_SYS_MODULES_ORDER=(.+)$", stdout, re.MULTILINE
+    )
+    if order_match:
+        try:
+            parsed_order = json.loads(order_match.group(1))
+        except json.JSONDecodeError:
+            parsed_order = None
+        if isinstance(parsed_order, list) and all(
+            isinstance(name, str) for name in parsed_order
+        ):
+            sys_modules_order = parsed_order
+
     bootlog = []
     config_warnings = []
     for ln in (stdout + "\n" + stderr).splitlines():
@@ -738,27 +721,74 @@ def _extract_startup_record(stdout, stderr):
             cleaned = re.sub(r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+", "", ln)
             cleaned = re.sub(r"glitchbooth-\d{8}-\d{6}", "glitchbooth-<TS>", cleaned)
             cleaned = re.sub(r"/p/\d+", "/p/<TS>", cleaned)
+            cleaned = re.sub(
+                r"Restored \d+ historical captures\.",
+                "Restored <COUNT> historical captures.",
+                cleaned,
+            )
             bootlog.append(cleaned)
             if "[CONFIG]" in ln and ("WARNING" in ln or "ERROR" in ln or "CRITICAL" in ln):
                 if "IK_PRIVATE_KEY is not set" not in ln:
                     config_warnings.append(cleaned)
-    return mod_order, bootlog, config_warnings
+    return sys_modules_order, importtime_order, bootlog, config_warnings
 
 
 def _run_t2(work_dir):
+    startup_code = """
+import json
+from pathlib import Path
+import sys
+import server
+
+repo_root = Path.cwd().resolve()
+loaded = []
+for name, module in tuple(sys.modules.items()):
+    filename = getattr(module, "__file__", None)
+    if not filename:
+        continue
+    try:
+        module_path = Path(filename).resolve()
+        relative_path = module_path.relative_to(repo_root)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        continue
+    if any(part in {"venv", ".venv"} for part in relative_path.parts):
+        continue
+    loaded.append(name)
+
+print("GB_SYS_MODULES_ORDER=" + json.dumps(loaded))
+print("disabled effects:", sorted(server.DISABLED_EFFECTS))
+"""
     cmd = [
         sys.executable,
         "-X",
         "importtime",
         "-c",
-        "import server; print('disabled effects:', sorted(server.DISABLED_EFFECTS))",
+        startup_code,
     ]
     res = _run_sub(cmd, work_dir)
-    mod_order, bootlog, cfg_warns = _extract_startup_record(res.stdout, res.stderr)
+    (
+        sys_modules_order,
+        importtime_order,
+        bootlog,
+        cfg_warns,
+    ) = _extract_startup_record(res.stdout, res.stderr)
     m_dis = re.search(r"disabled effects:\s*(\[[^\]]*\])", res.stdout)
     dis = ast_literal_or_raw(m_dis.group(1)) if m_dis else None
-    ok = res.returncode == 0 and dis == [] and not cfg_warns
-    return ok, " ".join(cmd[:4]) + ' "..."', res.stdout.strip(), mod_order, bootlog, cfg_warns
+    ok = (
+        res.returncode == 0
+        and dis == []
+        and sys_modules_order is not None
+        and not cfg_warns
+    )
+    return (
+        ok,
+        " ".join(cmd[:4]) + ' "..."',
+        res.stdout.strip(),
+        sys_modules_order,
+        importtime_order,
+        bootlog,
+        cfg_warns,
+    )
 
 
 def _parse_timing_out(text):
@@ -814,8 +844,11 @@ def _measure_live_once(base, wait_s):
     b = _get_state(base)
     fa, fb = _find_key(a, "frame_id"), _find_key(b, "frame_id")
     ta, tb = _find_key(a, "last_frame_time"), _find_key(b, "last_frame_time")
-    rss = _find_key(b, "memory_rss_mb")
-    temp = _find_key(b, "cpu_temp")
+    fa, fb, ta, tb = (
+        _numeric_value(value) for value in (fa, fb, ta, tb)
+    )
+    rss = _numeric_value(_find_key(b, "memory_rss_mb"))
+    temp = _numeric_value(_find_key(b, "cpu_temp"))
     if None in (fa, fb, ta, tb) or tb == ta:
         fps = None
     else:
@@ -828,50 +861,144 @@ def _measure_live_once(base, wait_s):
     }
 
 
-def _run_live_check(base, refs, sandbox=False):
+def _numeric_value(value):
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str):
+        match = re.search(r"-?\d+(?:\.\d+)?", value)
+        if not match:
+            return None
+        number = float(match.group(0))
+    else:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _median_live_values(readings, phase, metric, runs):
+    values = [
+        reading.get(metric)
+        for reading in readings[phase]
+        if reading.get(metric) is not None
+    ]
+    if len(values) != runs:
+        return None
+    return statistics.median(values)
+
+
+def _run_live_check(base, refs, sandbox=False, runs=1):
     lines = []
     wait_s = 2.0 if sandbox else 60.0
-    thresholds = "D27 (Plan 12.5): FPS >= 90% of reference, RSS <= +10 MB, temp <= +3 C"
+    thresholds = (
+        f"D27 (Plan 12.5), median of {runs} runs: FPS >= 90% of reference, "
+        "RSS <= +10 MB, temperature <= +3 C for max and idle"
+    )
     try:
         probe = _get_state(base)
     except Exception as exc:
         msg = f"FAIL live: cannot reach {base.rstrip('/')}/state ({exc})"
-        return False, msg, thresholds
+        return False, msg, thresholds, {}
 
     if _find_key(probe, "memory_rss_mb") is None:
         msg = "FAIL live: /state response is missing 'memory_rss_mb'"
-        return False, msg, thresholds
+        return False, msg, thresholds, {}
 
+    readings = {"max": [], "idle": []}
     try:
-        input("Set all 6 knobs to MAXIMUM (1023), wait 10s, then press Enter...")
-        max_res = _measure_live_once(base, wait_s)
-        lines.append(f"max: {max_res}")
+        for run in range(1, runs + 1):
+            if run > 1:
+                input(
+                    f"Restart the service yourself for run {run}/{runs}; "
+                    "the tool will not start or stop it. Press Enter when ready..."
+                )
+            else:
+                lines.append(
+                    "Service control: the tool does not start or stop the service."
+                )
+            input(
+                f"Run {run}/{runs}: set all 6 knobs to MAXIMUM (1023), "
+                "wait 10s, then press Enter..."
+            )
+            max_res = _measure_live_once(base, wait_s)
+            readings["max"].append(max_res)
+            lines.append(f"run {run} max: {max_res}")
 
-        input("Set all 6 knobs to 0 (idle), wait 10s, then press Enter...")
-        idle_res = _measure_live_once(base, wait_s)
-        lines.append(f"idle: {idle_res}")
+            input(
+                f"Run {run}/{runs}: set all 6 knobs to 0 (idle), "
+                "wait 10s, then press Enter..."
+            )
+            idle_res = _measure_live_once(base, wait_s)
+            readings["idle"].append(idle_res)
+            lines.append(f"run {run} idle: {idle_res}")
 
         rss_steps = {}
         for count in (3, 6, 10):
             input(f"Make captures up to {count} total, then press Enter...")
             st = _get_state(base)
-            rss_steps[count] = _find_key(st, "memory_rss_mb")
+            rss_steps[count] = _numeric_value(_find_key(st, "memory_rss_mb"))
         lines.append(f"memory_rss_mb after captures: {rss_steps}")
     except Exception as exc:
         lines.append(f"ERROR during live check: {exc}")
-        return False, "\n".join(lines), thresholds
+        return False, "\n".join(lines), thresholds, {}
 
-    ok = max_res["fps"] is not None and idle_res["fps"] is not None
-    ref_live = refs.get("pi", {}).get("live", {})
-    if ok and ref_live.get("fps_max"):
-        if max_res["fps"] < 0.90 * ref_live["fps_max"]:
-            ok = False
-            lines.append("FAIL: max FPS < 90% of reference")
-    if ok and ref_live.get("rss_max_mb") and max_res["rss"] is not None:
-        if max_res["rss"] > ref_live["rss_max_mb"] + 10:
-            ok = False
-            lines.append("FAIL: RSS > reference + 10 MB")
-    return ok, "\n".join(lines), thresholds
+    mode = "sandbox" if sandbox else "pi"
+    ref_live = refs.get(mode, {}).get("live", {})
+    medians = {
+        phase: {
+            metric: _median_live_values(readings, phase, metric, runs)
+            for metric in ("fps", "rss", "temp")
+        }
+        for phase in ("max", "idle")
+    }
+    live_values = {}
+    metric_config = (
+        ("fps", "fps_{phase}", lambda value, reference: value >= reference * 0.90,
+         "FPS below 90% of reference"),
+        ("rss", "rss_{phase}_mb",
+         lambda value, reference: value <= reference + 10,
+         "RSS above reference + 10 MB"),
+        ("temp", "temp_{phase}_c",
+         lambda value, reference: value <= reference + 3,
+         "temperature above reference + 3 C"),
+    )
+    ok = True
+    for phase in ("max", "idle"):
+        for metric, ref_key_template, passes, failure_text in metric_config:
+            value = medians[phase][metric]
+            ref_key = ref_key_template.format(phase=phase)
+            reference = _numeric_value(ref_live.get(ref_key))
+            output_key = {
+                "fps": f"fps_{phase}",
+                "rss": f"rss_{phase}_mb",
+                "temp": f"temp_{phase}_c",
+            }[metric]
+            live_values[output_key] = value
+            if reference is None:
+                lines.append(
+                    f"{phase} {metric}: NO REFERENCE (recorded only); "
+                    f"median={value}"
+                )
+                ok = False
+            elif value is None:
+                lines.append(
+                    f"{phase} {metric}: FAIL; could not obtain {runs} valid "
+                    "readings"
+                )
+                ok = False
+            elif passes(value, reference):
+                lines.append(
+                    f"{phase} {metric}: PASS; median={value:.2f}, "
+                    f"reference={reference:.2f}"
+                )
+            else:
+                lines.append(
+                    f"{phase} {metric}: FAIL; {failure_text}; "
+                    f"median={value:.2f}, reference={reference:.2f}"
+                )
+                ok = False
+    lines.append(f"median readings: {medians}")
+    return ok, "\n".join(lines), thresholds, live_values
 
 
 def _run_soak_check(base, minutes):
@@ -907,6 +1034,16 @@ def _append_stage_results(stage_id, section_md):
     return stage_path
 
 
+def _positive_int(value):
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be a positive integer") from exc
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
 def cmd_pi_check(args):
     sandbox = args.sandbox
     mode = "sandbox" if sandbox else "pi"
@@ -917,6 +1054,7 @@ def cmd_pi_check(args):
 
     if not sandbox and not online_mode:
         if not _check_service_stopped():
+            _save_pi_result(args.stage, mode, False, result_values)
             return 1
 
     results = []
@@ -925,23 +1063,18 @@ def cmd_pi_check(args):
     overall_ok = True
 
     if args.live:
-        ok, out, thr = _run_live_check(args.url, refs, sandbox=sandbox)
+        ok, out, thr, live_values = _run_live_check(
+            args.url, refs, sandbox=sandbox, runs=args.runs
+        )
         results.append(("T6 live", ok))
-        logs.append(("tools/baseline.py pi-check --live", out))
+        logs.append(
+            (
+                f"tools/baseline.py pi-check --live --runs {args.runs}",
+                out,
+            )
+        )
         thresholds_used.append(thr)
         overall_ok = overall_ok and ok
-        live_values = {}
-        for name in ("max", "idle"):
-            match = re.search(rf"^{name}: (\{{.*\}})$", out, re.MULTILINE)
-            if match:
-                try:
-                    data = ast.literal_eval(match.group(1))
-                    prefix = "max" if name == "max" else "idle"
-                    live_values[f"fps_{prefix}"] = data.get("fps")
-                    live_values[f"rss_{prefix}_mb"] = data.get("rss")
-                    live_values[f"temp_{prefix}_c"] = data.get("temp")
-                except Exception:
-                    pass
         if live_values:
             result_values["live"] = live_values
     elif args.soak is not None:
@@ -961,7 +1094,15 @@ def cmd_pi_check(args):
             overall_ok = overall_ok and ok1
 
             # T2 + start-up record
-            ok2, cmd2, out2, mod_order, bootlog, cfg_warns = _run_t2(work)
+            (
+                ok2,
+                cmd2,
+                out2,
+                sys_modules_order,
+                importtime_order,
+                bootlog,
+                cfg_warns,
+            ) = _run_t2(work)
             # Load BEFORE snapshot from the git-ignored stage file (Problem 1 fix).
             before_path = ROOT_DIR / "docs" / "stages" / f".before_{mode}.json"
             before_sec = {}
@@ -982,16 +1123,25 @@ def cmd_pi_check(args):
                 print(
                     f"no BEFORE for {args.stage}: run with --before first"
                 )
-            t2_notes = [out2]
+            t2_notes = [
+                out2,
+                "legacy -X importtime order (diagnostic only): "
+                + ", ".join(importtime_order),
+            ]
             if cfg_warns:
                 t2_notes.append("CONFIG WARNINGS: " + "; ".join(cfg_warns))
             if not args.before and before_sec:
-                if before_sec.get("module_order") != mod_order:
+                if "sys_modules_order" not in before_sec:
+                    t2_notes.append(
+                        "NOTE: BEFORE snapshot has no sys_modules_order; "
+                        "skipping module-order comparison (older snapshot)."
+                    )
+                elif before_sec["sys_modules_order"] != sys_modules_order:
                     ok2 = False
                     diff = list(
                         difflib.unified_diff(
-                            before_sec.get("module_order", []),
-                            mod_order,
+                            before_sec["sys_modules_order"],
+                            sys_modules_order,
                             fromfile="before_modules",
                             tofile="after_modules",
                             lineterm="",
@@ -1082,7 +1232,8 @@ def cmd_pi_check(args):
                     "ledger_digest": l_val,
                     "warmup_digest": w_val,
                     "labels": labels_val,
-                    "module_order": mod_order,
+                    "module_order": importtime_order,
+                    "sys_modules_order": sys_modules_order,
                     "bootlog": bootlog,
                 }
                 before_path = (
@@ -1168,18 +1319,17 @@ def main():
     p_live.add_argument("--raw", action="store_true", help="Print /state JSON once")
 
     p_ledger = sub.add_parser("ledger", help="L0 effects-ledger equivalence checks")
-    p_ledger.add_argument("--tables", action="store_true", help="Dump tuning tables JSON")
-    p_ledger.add_argument(
-        "--out",
-        default=str(ROOT_DIR / "docs" / "baseline" / "ledger_tables_before.json"),
-        help="Output path for --tables",
-    )
     p_ledger.add_argument(
         "--warmup", action="store_true", help="12-frame warmup digest at knobs=1023"
     )
 
     p_ref = sub.add_parser("ref", help="Show or update docs/baseline/reference.json")
     p_ref.add_argument("--update", action="store_true", help="Update reference values")
+    p_ref.add_argument(
+        "--allow-failed",
+        action="store_true",
+        help="Use the latest failed pi-check result as a reference candidate",
+    )
     p_ref.add_argument(
         "stage",
         nargs="?",
@@ -1191,7 +1341,15 @@ def main():
     p_pi.add_argument("stage", help="Stage ID (e.g. E1, S6, Task0b)")
     p_pi.add_argument("--before", action="store_true", help="Record BEFORE snapshot")
     p_pi.add_argument("--timing", action="store_true", help="Run T5 timing check")
-    p_pi.add_argument("--live", action="store_true", help="Run T6 interactive live check")
+    p_pi.add_argument(
+        "--live", action="store_true", help="Run T6 interactive live check"
+    )
+    p_pi.add_argument(
+        "--runs",
+        type=_positive_int,
+        default=1,
+        help="Number of live measurement runs (default: 1)",
+    )
     p_pi.add_argument("--soak", type=float, default=None, help="Run T12 soak for N min")
     p_pi.add_argument("--sandbox", action="store_true", help="Sandbox mode (skip systemctl)")
     p_pi.add_argument("--url", default="http://localhost:5000", help="Booth base URL")
