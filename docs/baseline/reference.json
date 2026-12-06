@@ -1,6 +1,6 @@
 {
   "pi": {
-    "tuning_hash": "e5beba032cba099a",
+    "tuning_hash": "275a7e187eeade13",
     "digest": "26e04a98e011eb3979c89bfd",
     "disabled_effects": [],
     "labels": [
@@ -11,7 +11,7 @@
       "Pixel Damage",
       "Chroma Shift"
     ],
-    "ledger_digest": "3e516be3cf6de7e3f31cae00",
+    "ledger_digest": "0c768d564d82eac4623d2586",
     "warmup_digest": "ba3557c4f70739fcfbb01e30",
     "timing": {
       "sum_effects_ms": 75.27,
@@ -51,7 +51,7 @@
     }
   },
   "sandbox": {
-    "tuning_hash": "e5beba032cba099a",
+    "tuning_hash": "275a7e187eeade13",
     "digest": "d84ed20a07e6e5b9f6b05560",
     "disabled_effects": [],
     "labels": [
@@ -62,7 +62,7 @@
       "Pixel Damage",
       "Chroma Shift"
     ],
-    "ledger_digest": "3e516be3cf6de7e3f31cae00",
+    "ledger_digest": "0c768d564d82eac4623d2586",
     "warmup_digest": "52085fa024a839a02323b545"
   }
 }

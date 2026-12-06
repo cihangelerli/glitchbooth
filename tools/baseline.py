@@ -29,6 +29,9 @@ import urllib.request
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 REF_PATH = ROOT_DIR / "docs" / "baseline" / "reference.json"
+DIAGNOSTIC_TOP_TIMEOUT = 12
+DIAGNOSTIC_COMMAND_TIMEOUT = 2
+DIAGNOSTIC_DMESG_TIMEOUT = 5
 
 
 def _ensure_repo_on_path():
@@ -543,7 +546,7 @@ def cmd_ref(args):
         print(
             "Ref update refused: a stage ID is required.\n"
             "Usage: tools/baseline.py ref --update <ID> [--allow-failed] "
-            "[--sandbox]"
+            "[--include-timing] [--include-live] [--sandbox]"
         )
         return 1
 
@@ -572,13 +575,30 @@ def cmd_ref(args):
         "labels",
         "ledger_digest",
         "warmup_digest",
-        "timing",
         "tuning_hash",
+        "timing",
         "live",
     )
+    update_fields = [
+        "digest",
+        "disabled_effects",
+        "labels",
+        "ledger_digest",
+        "warmup_digest",
+        "tuning_hash",
+    ]
+    if args.include_timing:
+        update_fields.append("timing")
+    if args.include_live:
+        update_fields.append("live")
+    unchanged_fields = [
+        field
+        for field in field_names
+        if field not in update_fields or field not in candidate
+    ]
     new_section = dict(section)
     refused = []
-    for field in field_names:
+    for field in update_fields:
         if field not in candidate:
             continue
         new_value = candidate[field]
@@ -622,8 +642,16 @@ def cmd_ref(args):
             f"- {field}: "
             f"{_ref_diff_value(old_value)} -> {_ref_diff_value(new_value)}"
         )
+    print(
+        "Fields left unchanged: "
+        + (", ".join(unchanged_fields) if unchanged_fields else "none")
+    )
 
-    proposed = {field: new_section[field] for field in field_names if field in new_section}
+    proposed = {
+        field: new_section[field]
+        for field in update_fields
+        if field in new_section
+    }
     try:
         answer = input("Type 'yes' to write docs/baseline/reference.json: ").strip()
     except EOFError:
@@ -837,10 +865,18 @@ def _run_timing_check(work_dir, refs):
     return ok, res.stdout.strip(), thresholds, failures
 
 
-def _measure_live_once(base, wait_s):
+def _measure_live_once(base, wait_s, diagnostic=None):
     a = _get_state(base)
     t0 = time.time()
-    time.sleep(wait_s)
+    diagnostic_output = None
+    if diagnostic is None:
+        time.sleep(wait_s)
+    else:
+        measure_start = time.monotonic()
+        diagnostic_output = diagnostic()
+        remaining = wait_s - (time.monotonic() - measure_start)
+        if remaining > 0:
+            time.sleep(remaining)
     b = _get_state(base)
     fa, fb = _find_key(a, "frame_id"), _find_key(b, "frame_id")
     ta, tb = _find_key(a, "last_frame_time"), _find_key(b, "last_frame_time")
@@ -849,16 +885,162 @@ def _measure_live_once(base, wait_s):
     )
     rss = _numeric_value(_find_key(b, "memory_rss_mb"))
     temp = _numeric_value(_find_key(b, "cpu_temp"))
-    if None in (fa, fb, ta, tb) or tb == ta:
+    frame_id_advanced = None if fa is None or fb is None else fb > fa
+    if frame_id_advanced is False:
+        fps = 0.0
+    elif None in (fa, fb, ta, tb) or tb == ta:
         fps = None
     else:
         fps = (fb - fa) / (tb - ta)
-    return {
+    result = {
         "fps": fps,
+        "frame_id_advanced": frame_id_advanced,
         "rss": rss,
         "temp": temp,
         "elapsed": time.time() - t0,
     }
+    if diagnostic_output is not None:
+        result["diagnostics"] = diagnostic_output
+    return result
+
+
+def _run_diagnostic_command(command, timeout):
+    executable = shutil.which(command[0])
+    if executable is None:
+        return f"skipped (command not found: {command[0]})"
+    try:
+        result = subprocess.run(
+            [executable, *command[1:]],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return f"skipped (timed out after {timeout}s)"
+    except OSError as exc:
+        return f"skipped ({exc})"
+    if result.returncode:
+        detail = result.stderr.strip() or result.stdout.strip()
+        reason = f": {detail}" if detail else ""
+        return f"skipped (exit {result.returncode}{reason})"
+    return result.stdout.rstrip()
+
+
+def _second_top_snapshot(output):
+    lines = output.splitlines()
+    starts = [
+        index
+        for index, line in enumerate(lines)
+        if re.match(r"^\s*top\s+-", line, re.IGNORECASE)
+    ]
+    if len(starts) < 2:
+        return None
+    start = starts[1]
+    end = starts[2] if len(starts) > 2 else len(lines)
+    return lines[start:end]
+
+
+def _top_header_and_processes(snapshot, process_count):
+    process_header = next(
+        (
+            index
+            for index, line in enumerate(snapshot)
+            if re.match(r"^\s*PID\s+USER\b", line, re.IGNORECASE)
+        ),
+        None,
+    )
+    if process_header is None:
+        return snapshot[:15]
+    return snapshot[: process_header + process_count + 1]
+
+
+def _collect_live_diagnostics(phase, label=None, sandbox=False, platform_name=None):
+    heading = f"=== {phase.upper()} diagnostics"
+    if label:
+        heading += f" [{label}]"
+    heading += " ==="
+
+    if sandbox:
+        return f"{heading}\nskipped (sandbox mode)"
+    host = sys.platform if platform_name is None else platform_name
+    if host.startswith("darwin"):
+        return f"{heading}\nskipped (always skipped on macOS)"
+    if not host.startswith("linux"):
+        return f"{heading}\nskipped (unsupported platform: {host})"
+
+    lines = [heading]
+    top_commands = (
+        (
+            ["top", "-H", "-b", "-n", "2", "-d", "5", "-w", "200"],
+            "top -H, second snapshot (first 25 lines)",
+            25,
+        ),
+        (
+            ["top", "-b", "-n", "2", "-d", "5", "-w", "200"],
+            "whole-system top, second snapshot (header and first 15 processes)",
+            None,
+        ),
+    )
+    for command, title, line_limit in top_commands:
+        output = _run_diagnostic_command(command, DIAGNOSTIC_TOP_TIMEOUT)
+        snapshot = (
+            None
+            if output.startswith("skipped (")
+            else _second_top_snapshot(output)
+        )
+        lines.append(f"{title}:")
+        if snapshot is None:
+            reason = (
+                output
+                if output.startswith("skipped (")
+                else "skipped (second snapshot not found)"
+            )
+            lines.append(reason)
+        elif line_limit is None:
+            lines.extend(_top_header_and_processes(snapshot, 15))
+        else:
+            lines.extend(snapshot[:line_limit])
+
+    sensors = (
+        (["vcgencmd", "get_throttled"], "get_throttled"),
+        (["vcgencmd", "measure_clock", "arm"], "measure_clock arm"),
+        (["vcgencmd", "measure_temp"], "measure_temp"),
+    )
+    lines.append("vcgencmd samples (three each):")
+    for sample in range(1, 4):
+        for command, title in sensors:
+            output = _run_diagnostic_command(
+                command, DIAGNOSTIC_COMMAND_TIMEOUT
+            )
+            lines.append(f"sample {sample} {title}: {output or '(no output)'}")
+
+    kernel_output = _run_diagnostic_command(["dmesg"], DIAGNOSTIC_DMESG_TIMEOUT)
+    if kernel_output.startswith("skipped ("):
+        fallback = _run_diagnostic_command(
+            ["sudo", "-n", "dmesg"], DIAGNOSTIC_DMESG_TIMEOUT
+        )
+        if not fallback.startswith("skipped ("):
+            kernel_output = fallback
+        else:
+            lines.append(
+                "kernel under-voltage/throttling check: "
+                "skipped (dmesg and sudo -n dmesg were unavailable or not permitted)"
+            )
+            return "\n".join(lines)
+    matches = [
+        line
+        for line in kernel_output.splitlines()
+        if re.search(r"under.?voltage|throttl|voltage", line, re.IGNORECASE)
+    ]
+    if matches:
+        lines.append("kernel under-voltage/throttling matches:")
+        lines.extend(matches)
+    else:
+        lines.append(
+            "kernel under-voltage/throttling check: no matching lines found"
+        )
+    return "\n".join(lines)
 
 
 def _numeric_value(value):
@@ -877,6 +1059,11 @@ def _numeric_value(value):
 
 
 def _median_live_values(readings, phase, metric, runs):
+    if metric == "fps" and any(
+        reading.get("frame_id_advanced") is False
+        for reading in readings[phase]
+    ):
+        return None
     values = [
         reading.get(metric)
         for reading in readings[phase]
@@ -887,7 +1074,7 @@ def _median_live_values(readings, phase, metric, runs):
     return statistics.median(values)
 
 
-def _run_live_check(base, refs, sandbox=False, runs=1):
+def _run_live_check(base, refs, sandbox=False, runs=1, diag=False, label=None):
     lines = []
     wait_s = 2.0 if sandbox else 60.0
     thresholds = (
@@ -918,19 +1105,51 @@ def _run_live_check(base, refs, sandbox=False, runs=1):
                 )
             input(
                 f"Run {run}/{runs}: set all 6 knobs to MAXIMUM (1023), "
-                "wait 10s, then press Enter..."
+                "keep one preview tab open, wait 10s, then press Enter..."
             )
-            max_res = _measure_live_once(base, wait_s)
+            max_diag = (
+                lambda: _collect_live_diagnostics(
+                    f"run {run}/{runs} max",
+                    label=label,
+                    sandbox=sandbox,
+                )
+                if diag
+                else None
+            )
+            max_res = _measure_live_once(base, wait_s, max_diag if diag else None)
             readings["max"].append(max_res)
-            lines.append(f"run {run} max: {max_res}")
+            max_summary = {
+                key: value for key, value in max_res.items() if key != "diagnostics"
+            }
+            lines.append(f"run {run} max: {max_summary}")
+            if max_res.get("frame_id_advanced") is False:
+                lines.append("NO PREVIEW TAB? frame_id did not move")
+            if max_res.get("diagnostics"):
+                lines.append(max_res["diagnostics"])
 
             input(
                 f"Run {run}/{runs}: set all 6 knobs to 0 (idle), "
                 "wait 10s, then press Enter..."
             )
-            idle_res = _measure_live_once(base, wait_s)
+            idle_diag = (
+                lambda: _collect_live_diagnostics(
+                    f"run {run}/{runs} idle",
+                    label=label,
+                    sandbox=sandbox,
+                )
+                if diag
+                else None
+            )
+            idle_res = _measure_live_once(base, wait_s, idle_diag if diag else None)
             readings["idle"].append(idle_res)
-            lines.append(f"run {run} idle: {idle_res}")
+            idle_summary = {
+                key: value for key, value in idle_res.items() if key != "diagnostics"
+            }
+            lines.append(f"run {run} idle: {idle_summary}")
+            if idle_res.get("frame_id_advanced") is False:
+                lines.append("NO PREVIEW TAB? frame_id did not move")
+            if idle_res.get("diagnostics"):
+                lines.append(idle_res["diagnostics"])
 
         rss_steps = {}
         for count in (3, 6, 10):
@@ -963,6 +1182,7 @@ def _run_live_check(base, refs, sandbox=False, runs=1):
          "temperature above reference + 3 C"),
     )
     ok = True
+    inconclusive = False
     for phase in ("max", "idle"):
         for metric, ref_key_template, passes, failure_text in metric_config:
             value = medians[phase][metric]
@@ -974,7 +1194,19 @@ def _run_live_check(base, refs, sandbox=False, runs=1):
                 "temp": f"temp_{phase}_c",
             }[metric]
             live_values[output_key] = value
-            if reference is None:
+            no_preview_runs = [
+                index
+                for index, reading in enumerate(readings[phase], start=1)
+                if reading.get("frame_id_advanced") is False
+            ]
+            if metric == "fps" and no_preview_runs:
+                run_text = ", ".join(str(run) for run in no_preview_runs)
+                lines.append(
+                    f"{phase} fps: INCONCLUSIVE; no preview frame advance "
+                    f"in run(s) {run_text}"
+                )
+                inconclusive = True
+            elif reference is None:
                 lines.append(
                     f"{phase} {metric}: NO REFERENCE (recorded only); "
                     f"median={value}"
@@ -998,7 +1230,8 @@ def _run_live_check(base, refs, sandbox=False, runs=1):
                 )
                 ok = False
     lines.append(f"median readings: {medians}")
-    return ok, "\n".join(lines), thresholds, live_values
+    status = None if inconclusive and ok else ok
+    return status, "\n".join(lines), thresholds, live_values
 
 
 def _run_soak_check(base, minutes):
@@ -1064,17 +1297,29 @@ def cmd_pi_check(args):
 
     if args.live:
         ok, out, thr, live_values = _run_live_check(
-            args.url, refs, sandbox=sandbox, runs=args.runs
+            args.url,
+            refs,
+            sandbox=sandbox,
+            runs=args.runs,
+            diag=args.diag,
+            label=args.label,
         )
         results.append(("T6 live", ok))
+        live_command = (
+            f"tools/baseline.py pi-check --live --runs {args.runs}"
+        )
+        if args.diag:
+            live_command += " --diag"
+            if args.label:
+                live_command += f" --label {args.label}"
         logs.append(
             (
-                f"tools/baseline.py pi-check --live --runs {args.runs}",
+                live_command,
                 out,
             )
         )
         thresholds_used.append(thr)
-        overall_ok = overall_ok and ok
+        overall_ok = overall_ok and ok is True
         if live_values:
             result_values["live"] = live_values
     elif args.soak is not None:
@@ -1281,7 +1526,7 @@ def cmd_pi_check(args):
         "|---|---|",
     ]
     for name, ok in results:
-        status = "PASS" if ok else "FAIL"
+        status = "INCONCLUSIVE" if ok is None else "PASS" if ok else "FAIL"
         print(f"{status} {name}")
         md_lines.append(f"| {name} | {status} |")
     if thresholds_used:
@@ -1302,7 +1547,15 @@ def cmd_pi_check(args):
         result_values,
     )
     out_file = _append_stage_results(args.stage, "\n".join(md_lines))
-    print(f"Appended results to {out_file} ({'PASS' if overall_ok else 'FAIL'})")
+    if overall_ok:
+        final_status = "PASS"
+    elif any(ok is None for _name, ok in results) and all(
+        ok is not False for _name, ok in results
+    ):
+        final_status = "INCONCLUSIVE"
+    else:
+        final_status = "FAIL"
+    print(f"Appended results to {out_file} ({final_status})")
     return 0 if overall_ok else 1
 
 
@@ -1331,6 +1584,16 @@ def main():
         help="Use the latest failed pi-check result as a reference candidate",
     )
     p_ref.add_argument(
+        "--include-timing",
+        action="store_true",
+        help="Also update the timing reference",
+    )
+    p_ref.add_argument(
+        "--include-live",
+        action="store_true",
+        help="Also update the live reference",
+    )
+    p_ref.add_argument(
         "stage",
         nargs="?",
         help="Stage ID required with --update (e.g. Task0)",
@@ -1345,6 +1608,15 @@ def main():
         "--live", action="store_true", help="Run T6 interactive live check"
     )
     p_pi.add_argument(
+        "--diag",
+        action="store_true",
+        help="Capture Linux performance diagnostics during each live minute",
+    )
+    p_pi.add_argument(
+        "--label",
+        help="Label the diagnostic sections (requires --live --diag)",
+    )
+    p_pi.add_argument(
         "--runs",
         type=_positive_int,
         default=1,
@@ -1355,6 +1627,10 @@ def main():
     p_pi.add_argument("--url", default="http://localhost:5000", help="Booth base URL")
 
     args = parser.parse_args()
+    if args.cmd == "pi-check" and args.label and not (args.live and args.diag):
+        parser.error("--label requires pi-check --live --diag")
+    if args.cmd == "pi-check" and args.diag and not args.live:
+        parser.error("--diag requires pi-check --live")
     if args.cmd == "digest":
         cmd_digest(args)
     elif args.cmd == "timing":
