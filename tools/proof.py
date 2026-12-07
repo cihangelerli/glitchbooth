@@ -769,6 +769,17 @@ def cmd_startup(args):
         elif isinstance(stmt, ast.ImportFrom):
             names = ", ".join(a.name for a in stmt.names)
             print(f"  L{stmt.lineno:4d}: from {stmt.module} import {names}")
+        elif isinstance(stmt, ast.Try):
+            for guarded in stmt.body:
+                if isinstance(guarded, ast.Import):
+                    names = ", ".join(a.name for a in guarded.names)
+                    print(f"  L{guarded.lineno:4d}: import {names}")
+                elif isinstance(guarded, ast.ImportFrom):
+                    names = ", ".join(a.name for a in guarded.names)
+                    print(
+                        f"  L{guarded.lineno:4d}: "
+                        f"from {guarded.module} import {names}"
+                    )
         elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
             print(f"  L{stmt.lineno:4d}: call {ast.unparse(stmt.value)}")
         elif isinstance(stmt, ast.Assign):
@@ -1353,6 +1364,25 @@ def cmd_effects(_args):
     snapshot_path = ROOT_DIR / "docs" / "baseline" / "ledger_tables_before.json"
     try:
         before = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        if not isinstance(before, dict) or not before:
+            findings.append(
+                "E1 comparison snapshot must be a non-empty JSON object"
+            )
+            before = {}
+        elif (
+            not isinstance(before.get("EFFECT_KNOB_WINDOW", {}), dict)
+            or not isinstance(
+                before.get("EFFECT_SKIP_DURING_WARMUP", []), (list, tuple, set)
+            )
+        ):
+            findings.append("E1 comparison snapshot has invalid table shapes")
+            before = {}
+    except FileNotFoundError:
+        print(
+            "  NOTE: pre-E1 comparison snapshot is absent after Task 0f; "
+            "skipping snapshot comparisons"
+        )
+        before = None
     except (OSError, json.JSONDecodeError) as exc:
         findings.append(f"cannot read E1 comparison snapshot: {exc}")
         before = {}
@@ -1416,9 +1446,10 @@ def cmd_effects(_args):
             print("  FAIL:", finding)
         print(f"FAIL effects ({len(findings)} issue(s))")
         return 1
+    snapshot_note = "snapshot values" if before else "snapshot comparisons skipped"
     print(
         f"PASS effects ({len(rows)} settings, alphabetical imports, "
-        "guards, snapshot values, and smoke calls)"
+        f"guards, {snapshot_note}, and smoke calls)"
     )
     return 0
 

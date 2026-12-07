@@ -9,6 +9,7 @@ import importlib
 import logging
 import math
 import sys
+import traceback
 
 from core.scale import n
 from tuning import (
@@ -51,17 +52,57 @@ def _valid_effect_name(effect):
 
 _EFFECT_MODULE_NAMES = _effect_module_names()
 _MISSING_EFFECT_MODULES = set()
+_EFFECT_IMPORT_FAILURES = {}
 for _effect_name in _EFFECT_MODULE_NAMES:
     _module_name = f"core.effects.{_effect_name}"
     try:
         importlib.import_module(_module_name)
-    except ModuleNotFoundError as exc:
-        if _effect_name in ("crt", "moire_overlay") or exc.name != _module_name:
-            raise
+    except Exception as exc:
         _MISSING_EFFECT_MODULES.add(_effect_name)
+        if isinstance(exc, SyntaxError):
+            _filename = exc.filename or "<unknown>"
+            _line = exc.lineno or 0
+        elif isinstance(exc, ModuleNotFoundError) and exc.name == _module_name:
+            _filename = f"core/effects/{_effect_name}.py (missing)"
+            _line = 0
+        else:
+            _frames = traceback.extract_tb(exc.__traceback__)
+            if _frames:
+                _filename = _frames[-1].filename
+                _line = _frames[-1].lineno
+            else:
+                _filename = "<unknown>"
+                _line = 0
+        _EFFECT_IMPORT_FAILURES[_effect_name] = (
+            "import",
+            type(exc).__name__,
+            " ".join(str(exc).split()),
+            f"{_filename}:{_line}",
+        )
 
-apply_crt_overlay = sys.modules["core.effects.crt"].apply_crt_overlay
-apply_moire_overlay = sys.modules["core.effects.moire_overlay"].apply_moire_overlay
+
+def _format_effect_import_failure(effect):
+    stage, error, message, location = _EFFECT_IMPORT_FAILURES[effect]
+    return f"{stage} failed at {location} ({error}): {message}; effect disabled"
+
+
+if "crt" in _MISSING_EFFECT_MODULES:
+
+    def apply_crt_overlay():
+        return None
+
+else:
+    apply_crt_overlay = sys.modules["core.effects.crt"].apply_crt_overlay
+
+if "moire_overlay" in _MISSING_EFFECT_MODULES:
+
+    def apply_moire_overlay(current_time):
+        return None
+
+else:
+    apply_moire_overlay = sys.modules[
+        "core.effects.moire_overlay"
+    ].apply_moire_overlay
 
 # WARM-UP REGISTER AND PACKET CORRUPTION STATE
 # =========================================================================
@@ -168,7 +209,11 @@ def _validate_effect_settings():
             add_problem(name, f"skip warm-up value {skip!r} must be True or False")
         module = sys.modules.get(f"core.effects.{name}")
         if name in _MISSING_EFFECT_MODULES or module is None:
-            add_problem(name, "matching core/effects module is missing")
+            failure = _EFFECT_IMPORT_FAILURES.get(name)
+            if failure is None:
+                add_problem(name, "matching core/effects module is missing")
+            else:
+                add_problem(name, _format_effect_import_failure(name))
         else:
             missing_functions = [
                 function
@@ -192,10 +237,10 @@ def _validate_effect_settings():
 
     for effect in order_names - seen_settings:
         add_problem(effect, f"{effect!r} has no EFFECT_SETTINGS row")
-
-    for effect in order_names:
         if effect in _MISSING_EFFECT_MODULES:
-            add_problem(effect, "matching core/effects module is missing")
+            failure = _EFFECT_IMPORT_FAILURES.get(effect)
+            if failure is not None:
+                add_problem(effect, _format_effect_import_failure(effect))
 
     for table_name, table in (
         ("_CRASH_LIMITS", _CRASH_LIMITS),
@@ -227,6 +272,14 @@ def _validate_effect_settings():
             f"{effect}: " + "; ".join(dict.fromkeys(messages)),
             effect if _valid_effect_name(effect) else None,
         )
+
+    for effect in ("crt", "moire_overlay"):
+        if effect in _EFFECT_IMPORT_FAILURES:
+            _report_config_once(
+                f"effect:{effect}",
+                f"{effect}: {_format_effect_import_failure(effect)}",
+                effect,
+            )
 
     valid_rows = {
         effect: row

@@ -476,7 +476,12 @@ from state import (
 SHARED_JPEG_ARRAY = None
 # The ASCII Matrix effect lives in core/effects/ascii_matrix.py. Importing it creates the
 # ASCII buffers here, where they used to be created, so init_ascii_tiles() below still finds them.
-from core.effects.ascii_matrix import init_ascii_tiles
+try:
+    from core.effects.ascii_matrix import init_ascii_tiles
+except Exception:
+
+    def init_ascii_tiles():
+        return None
 
 
 # The shared state (knobs, session, locks, events, queues, heartbeats) is created in state.py (see above).
@@ -1477,7 +1482,13 @@ def update_knobs(ser):
 # The other effects, the pipeline and the CRT overlay live in core/. Importing the pipeline
 # imports every effect module in alphabetical order; the data-mosh and posterize engines are
 # created at that import, between init_ascii_tiles() and rebuild_effect_plan() as before.
-from core.effects.crt import initialize_crt_mask
+try:
+    from core.effects.crt import initialize_crt_mask
+except Exception:
+
+    def initialize_crt_mask():
+        return None
+
 from core.pipeline import (
     _check_effect_tables,
     apply_glitch_pipeline,
