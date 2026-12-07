@@ -33,13 +33,23 @@ from tuning import (
 _ZONE_STEP_PX = 32  # the noise zones are computed on a grid this coarse, then grown smoothly
 
 
+def _roll_into(dst, src, dy, dx):
+    """dst = np.roll(src, (dy, dx), axis=(0, 1)), written without a temporary array."""
+    h, w = src.shape[:2]
+    dy %= h
+    dx %= w
+    dst[dy:, dx:] = src[: h - dy, : w - dx]
+    dst[dy:, :dx] = src[: h - dy, w - dx :]
+    dst[:dy, dx:] = src[h - dy :, : w - dx]
+    dst[:dy, :dx] = src[h - dy :, w - dx :]
+
+
 class DatabendEngine:
     """Buffers (about 3 MiB, allocated once) and the per-frame work of Bitwise Databend."""
 
     def __init__(self):
         H, W = FRAME_H, FRAME_W
         self.rolled = np.zeros((H, W, 3), np.uint8)
-        self.bits = np.zeros((H, W, 3), np.uint8)
         self.bent = np.zeros((H, W, 3), np.uint8)
         self.mask_q = np.zeros((H // 4, W // 4), np.uint8)
         self.mask = np.zeros((H, W), np.uint8)
@@ -51,19 +61,25 @@ class DatabendEngine:
         H, W = FRAME_H, FRAME_W
         planes = int(min(max(round(1 + k * (BITWISE_MAX_PLANES - 1)), 1), 8))
         keep = (0xFF << (8 - planes)) & 0xFF  # the top `planes` bits
-        self.bits[:] = keep
+        top = (keep, keep, keep, 0)  # the top `planes` bits, the same in every colour
         for c in range(3):  # B, G, R: each colour reads its own shifted copy
             dx, dy = BITWISE_CHANNEL_SHIFTS[c]
-            self.rolled[:, :, c] = np.roll(frame[:, :, c], (int(round(k * dy)), int(round(k * dx))), axis=(0, 1))
+            _roll_into(
+                self.rolled[:, :, c],
+                frame[:, :, c],
+                int(round(k * dy)),
+                int(round(k * dx)),
+            )
         if BITWISE_MODE == "or":
-            cv2.bitwise_and(self.rolled, self.bits, dst=self.rolled)
+            cv2.bitwise_and(self.rolled, top, dst=self.rolled)
             cv2.bitwise_or(frame, self.rolled, dst=self.bent)
         elif BITWISE_MODE == "and":
-            cv2.bitwise_not(self.bits, dst=self.bits)  # AND only touches the top planes
-            cv2.bitwise_or(self.rolled, self.bits, dst=self.rolled)
+            low = ~keep & 0xFF  # AND only touches the top planes
+            low = (low, low, low, 0)
+            cv2.bitwise_or(self.rolled, low, dst=self.rolled)
             cv2.bitwise_and(frame, self.rolled, dst=self.bent)
         else:  # "xor"
-            cv2.bitwise_and(self.rolled, self.bits, dst=self.rolled)
+            cv2.bitwise_and(self.rolled, top, dst=self.rolled)
             cv2.bitwise_xor(frame, self.rolled, dst=self.bent)
         if noise.is_on(BITWISE_NOISE_ENABLED) and BITWISE_NOISE_AMOUNT > 0:
             zone = noise.field2(self.table, self.zone_x, self.zone_y, t, BITWISE_NOISE_SIZE_PX, BITWISE_NOISE_SPEED)

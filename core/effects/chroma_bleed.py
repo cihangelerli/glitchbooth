@@ -71,6 +71,11 @@ class BleedEngine:
         self.band_px = np.arange(self.n_bands, dtype=np.float64) * self.slab_rows * 2.0
         self.slab_idx = None
         self.slab_age = 0
+        # The two colour planes of one pixel travel together as one 16-bit value, so a
+        # slab copy gathers half as much data (same bytes as before, no temporaries).
+        self.cc_a16 = self.cc_a.reshape(-1).view(np.uint16)
+        self.cc_b16 = self.cc_b.reshape(-1).view(np.uint16)
+        self.row_base = (np.arange(hh, dtype=np.intp) * hw)[:, None]
 
     def reset(self):
         # Forget the colour memory and the slabs (the knob went down: nothing is left over).
@@ -87,10 +92,12 @@ class BleedEngine:
             starts = self.rng.random((self.n_bands, hw)) < (1.0 / length)[:, None]
             starts[:, 0] = True
             idx = np.maximum.accumulate(np.where(starts, self.cols[None, :], 0), axis=1)
-            self.slab_idx = np.repeat(idx, self.slab_rows, axis=0)[:hh, :, None]
+            rows = np.repeat(idx, self.slab_rows, axis=0)[:hh]
+            self.slab_idx = (rows + self.row_base).ravel()  # flat position in cc_a
             self.slab_age = 0
         self.slab_age += 1
-        np.copyto(self.cc_a, np.take_along_axis(self.cc_a, self.slab_idx, axis=1))
+        np.take(self.cc_a16, self.slab_idx, out=self.cc_b16, mode="clip")
+        np.copyto(self.cc_a, self.cc_b)  # cc_b is free here (the remap is done)
 
     def _trail(self, k):
         decay = min(max(float(BLEED_TRAIL_DECAY), 0.0), 0.99) * k  # more knob = longer memory

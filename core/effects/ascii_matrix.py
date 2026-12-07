@@ -57,6 +57,9 @@ ASCII_TILES = np.zeros((16, CELL_H, CELL_W), dtype=np.uint8, order="C")
 ASCII_GREEN_BUFFER = np.zeros((FRAME_H, FRAME_W, 3), dtype=np.uint8, order="C")
 ASCII_NOISE_LOW = np.zeros((ASCII_GRID_H, ASCII_GRID_W), dtype=np.uint8, order="C")
 ASCII_NOISE_UP = np.zeros((FRAME_H, FRAME_W), dtype=np.uint8, order="C")
+ASCII_SPARK_SOLID = np.full(
+    (FRAME_H, FRAME_W, 3), ASCII_SPARK_COLOUR, dtype=np.uint8, order="C"
+)  # one flat colour (the spark colour)
 
 clahe = cv2.createCLAHE(
     clipLimit=ASCII_CLAHE_CLIP,
@@ -199,9 +202,11 @@ def apply_ascii_matrix(raw_knob, current_time):
         dst=ASCII_NOISE_UP,
         interpolation=cv2.INTER_NEAREST,
     )
-    ASCII_GREEN_BUFFER[(ASCII_NOISE_UP > 0) & (ASCII_UPRES_GRAY > 0)] = (
-        ASCII_SPARK_COLOUR
-    )
+    # Spark pixels = noise on AND a glyph pixel is lit. Same pixels as before, but
+    # built with in-place OpenCV passes instead of a full-frame boolean mask.
+    cv2.threshold(ASCII_NOISE_UP, 0, 255, cv2.THRESH_BINARY, dst=ASCII_NOISE_UP)
+    cv2.bitwise_and(ASCII_NOISE_UP, ASCII_UPRES_GRAY, dst=ASCII_NOISE_UP)
+    cv2.copyTo(ASCII_SPARK_SOLID, ASCII_NOISE_UP, ASCII_GREEN_BUFFER)
     bloom = cv2.resize(
         ASCII_GREEN_BUFFER, (ASCII_GRID_W, ASCII_GRID_H), interpolation=cv2.INTER_LINEAR
     )
