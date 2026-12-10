@@ -76,7 +76,7 @@ logger.info(
 #   (server.NETWORK_ONLINE, server.NETWORK_CHECKED).
 # Only values this screen alone needs are set below.
 DISPLAY_W, DISPLAY_H = 768, 1365  # the portrait screen, in pixels
-TARGET_FPS = 60
+TARGET_FPS = 30  # the video changes at most 15 times a second, so 30 ticks are enough
 
 # Video render frame target properties: the same size the server produces
 VIDEO_RENDER_W = server.FRAME_W
@@ -154,7 +154,8 @@ UI_LATEST_FOOTER = "> FOTOĞRAF ÇEKME MODUNA GERİ DÖNMEK İÇİN DÜĞMEYE BA
 
 # Ticker tape of photos under the video, and the glitch sound loop
 TICKER_MAX_ITEMS = 100  # photos kept in the ticker (also the most picked at start)
-TICKER_SPEED = 0.9  # pixels per frame
+TICKER_SPEED = 54.0  # pixels per second (was 0.9 pixels per tick at 60 ticks a second)
+TICKER_MAX_STEP_SECONDS = 0.1  # after a stall the ticker moves at most this long a step
 AUDIO_DIR = "static/sounds"
 AUDIO_PATTERN = "glitch-*.wav"
 AUDIO_PAUSE_SECONDS = (0.5, 1.2)  # random pause between two sounds
@@ -255,6 +256,24 @@ try:
     ui_font = pygame.font.SysFont(UI_FONT_NAME, UI_FONT_SIZE, bold=True)
 except Exception:
     ui_font = pygame.font.Font(None, UI_FONT_SIZE)
+
+# Rendered text is kept between ticks: the same render call as before, made once per
+# text and colour instead of every tick. When full the cache is emptied, so memory
+# stays bounded.
+_TEXT_CACHE = {}
+_TEXT_CACHE_MAX = 256
+
+
+def ui_text(text, colour):
+    key = (text, colour)
+    surf = _TEXT_CACHE.get(key)
+    if surf is None:
+        if len(_TEXT_CACHE) >= _TEXT_CACHE_MAX:
+            _TEXT_CACHE.clear()
+        surf = ui_font.render(text, True, colour)
+        _TEXT_CACHE[key] = surf
+    return surf
+
 
 flags = pygame.DOUBLEBUF | pygame.HWSURFACE | pygame.FULLSCREEN
 
@@ -535,6 +554,7 @@ for img_path in selected_images:
 
 ticker_scroll_x = 0.0
 ticker_velocity = TICKER_SPEED
+ticker_last_tick = time.monotonic()
 
 logger.info(
     "[DISPLAY INIT] System pre-cached. Ribbon tape references: %d",
@@ -583,7 +603,7 @@ logger.info("[AUDIO INIT] Glitch audio started")
 
 
 # ==============================================================================
-# PRIMARY 60Hz PRESENTATION MAIN LOOP
+# PRIMARY PRESENTATION MAIN LOOP (TARGET_FPS ticks per second)
 # ==============================================================================
 try:
     server.DISPLAY_HEARTBEAT = (
@@ -591,6 +611,10 @@ try:
     )  # from here on the health monitor watches this loop
     while not server.SHUTDOWN_EVENT.is_set():
         server.DISPLAY_HEARTBEAT = time.monotonic()
+        # Time since the last tick: the ticker moves by time, not by tick count
+        now_tick = time.monotonic()
+        tick_dt = min(now_tick - ticker_last_tick, TICKER_MAX_STEP_SECONDS)
+        ticker_last_tick = now_tick
         # Handle structural Pygame inputs and physical terminal interrupts
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -701,7 +725,7 @@ try:
                 virtual_canvas.blit(qr_guide_surface, QR_GUIDE_POS)
 
             # Compute Ticker Tape Ribbon Physics
-            ticker_scroll_x += ticker_velocity
+            ticker_scroll_x += ticker_velocity * tick_dt
 
             if ticker_surface_array:
                 base_x = -(ticker_scroll_x % TICKER_STRIDE)
@@ -743,7 +767,7 @@ try:
                 )
 
             # Draw Header Title above the video stream
-            header_surf = ui_font.render(UI_HEADER, True, UI_GREEN)
+            header_surf = ui_text(UI_HEADER, UI_GREEN)
             virtual_canvas.blit(header_surf, (PADDING_LEFT, HEADER_ROW1_Y))
 
             # ONLINE / OFFLINE mark, opposite corner of the header (nothing until the
@@ -784,7 +808,7 @@ try:
                 if is_changing:
                     color = UI_HIGHLIGHT  # High-contrast highlight color (#d1ffc9)
                     # Create a subtle glow offset to replicate text-shadow
-                    glow_surf = ui_font.render(f"> {label}", True, UI_GLOW_DIM)
+                    glow_surf = ui_text(f"> {label}", UI_GLOW_DIM)
                     virtual_canvas.blit(
                         glow_surf,
                         (
@@ -796,14 +820,14 @@ try:
                     color = UI_GREEN  # Standard matrix terminal green
 
                 # Render label text
-                lbl_surf = ui_font.render(f"> {label}", True, color)
+                lbl_surf = ui_text(f"> {label}", color)
                 virtual_canvas.blit(lbl_surf, (PADDING_LEFT, row_y))
 
                 # Render value right-aligned (a warning instead, if the effect is switched off)
                 if _knob_failed[k_id]:
-                    val_surf = ui_font.render(UI_KNOB_ERROR, True, UI_ALERT)
+                    val_surf = ui_text(UI_KNOB_ERROR, UI_ALERT)
                 else:
-                    val_surf = ui_font.render(str(val), True, color)
+                    val_surf = ui_text(str(val), color)
                 val_x = DISPLAY_W - PADDING_LEFT - val_surf.get_width()
                 virtual_canvas.blit(val_surf, (val_x, row_y))
 
@@ -823,7 +847,7 @@ try:
             panel_y += LINE_PADDING
 
             for line in UI_INSTRUCTIONS:
-                inst_surf = ui_font.render(line, True, UI_GREEN)
+                inst_surf = ui_text(line, UI_GREEN)
                 virtual_canvas.blit(inst_surf, (PADDING_LEFT, panel_y))
                 panel_y += CLEARANCE_MARGIN
 
@@ -915,9 +939,9 @@ try:
                     upload_status, UI_LATEST_UPLOAD_PENDING
                 )
 
-                sys_surf = ui_font.render(sys_id_text, True, UI_GREEN)
-                status_surf = ui_font.render(status_text, True, UI_GREEN)
-                upload_surf = ui_font.render(upload_text, True, UI_GREEN)
+                sys_surf = ui_text(sys_id_text, UI_GREEN)
+                status_surf = ui_text(status_text, UI_GREEN)
+                upload_surf = ui_text(upload_text, UI_GREEN)
 
                 virtual_canvas.blit(sys_surf, (PADDING_LEFT, HEADER_ROW1_Y))
                 virtual_canvas.blit(
@@ -945,7 +969,7 @@ try:
                 if current_notice:
                     draw_notice(virtual_canvas, current_notice, "top")
                 # Render terminal footer copy below the scannable area
-                footer_surf = ui_font.render(UI_LATEST_FOOTER, True, UI_GREEN)
+                footer_surf = ui_text(UI_LATEST_FOOTER, UI_GREEN)
                 virtual_canvas.blit(
                     footer_surf,
                     (
