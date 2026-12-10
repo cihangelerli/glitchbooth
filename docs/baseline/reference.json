@@ -42,12 +42,12 @@
       }
     },
     "live": {
-      "fps_max": 5.5,
-      "fps_idle": 14.9,
-      "rss_max_mb": 331.14,
-      "rss_idle_mb": 331.55,
-      "temp_max_c": 62.0,
-      "temp_idle_c": 59.8
+      "fps_max": 8.360403263609776,
+      "fps_idle": 14.954634656085073,
+      "rss_max_mb": 323.09,
+      "rss_idle_mb": 326.61,
+      "temp_max_c": 63.1,
+      "temp_idle_c": 58.2
     }
   },
   "sandbox": {
