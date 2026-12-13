@@ -1,8 +1,8 @@
 # DISP2: the display draws only what changed (stage file)
 
-This is the **single tracked record of the DISP2 round**. It lives in `docs/stages/DISP2.md` and travels with the code. The original rejected-P1 source `DISP2-P1.md` is retained; new tool BEFORE sidecars are temporary and ignored. The Pi probe script in section 2.9 lives only in `/tmp`.
+This is the **single tracked record of the DISP2 round**. It lives in `docs/stages/DISP2.md` and travels with the code. The original rejected-P1 source `DISP2-P1.md` is retained. All readable results belong in this file; only temporary machine-readable JSON comparison snapshots may exist outside it. The Pi probe script in section 2.9 lives only in `/tmp`.
 
-Status: **P1 NOT ACCEPTED; P1R APPROVED.** The owner reported stale knob pixels and worse-looking text on the dedicated Pi screen. The rejected P1 results have been copied from `DISP2-P1.md` below with their original timestamps; that source file is retained. The owner approved P1R on 13 Dec 2026. Its BEFORE-tool correction is implemented and sandbox-tested; owner Git operations and fresh BEFORE measurements must pass before P1R display code is written. Q-9 is resolved at 5%.
+Status: **P1 NOT ACCEPTED; P1R APPROVED; BEFORE checks PASS.** The owner reported stale knob pixels and worse-looking text on the dedicated Pi screen. The rejected P1 results have been copied from `DISP2-P1.md` below with their original timestamps; that source file is retained. The owner approved P1R on 13 Dec 2026. Pi and sandbox BEFORE results are recorded below. P1R display code is not yet written. Q-9 is resolved at 5%.
 Phase 0 measured: 13 Dec 2026. Drafted: 11 Dec 2026 by the planning chat acting as the author session.
 
 ## Baton: who writes what (AGENTS.md rule 14)
@@ -13,8 +13,8 @@ Phase 0 measured: 13 Dec 2026. Drafted: 11 Dec 2026 by the planning chat acting 
 | 2 Proposal | author (agent) | phase 0 recorded; old P1 rejected; P1R approved |
 | 3 Owner commands | author (agent) | P1R command sequence ready for owner execution |
 | 4 Report | author (agent) | phase 0, rejected P1, and tool-fix results recorded |
-| 5 Sandbox results (MacBook) | tool (`tools/baseline.py pi-check DISP2 --sandbox`) | none for phase 0 (no code changes) |
-| 6 Pi results | tool or the owner's append commands (Pi); appended at the end of the file under `## Pi results` headings | phase 0 plus historical P1 results copied from `DISP2-P1.md` |
+| 5 Sandbox results (MacBook) | tool (`tools/baseline.py pi-check DISP2 --sandbox`) | phase 0 and rejected P1; P1R AFTER not run |
+| 6 Pi results | tool or owner-provided Pi output, appended under timestamped headings | phase 0, rejected P1 and owner-supplied P1R BEFORE |
 | 7 Review | reviewer session (appends only) | empty |
 | 8 Acceptance | draft by author, acceptance by the owner | draft at the end |
 
@@ -25,17 +25,17 @@ Phase 0 measured: 13 Dec 2026. Drafted: 11 Dec 2026 by the planning chat acting 
 ## 1. Stage brief
 
 ```
-STAGE BRIEF DISP2   plan v5 workflow   base: accepted dev after DISP1
+STAGE BRIEF DISP2   plan v6 workflow   base: accepted dev after DISP1
 Round: optimize the dedicated Pi display without stale pixels or a visual change.
   Phase 0: measured on the Pi; partial updates were not faster than a whole flip.
   P1: implemented, measured and explicitly NOT ACCEPTED due to display defects.
   P1R: proposed corrected dirty-region drawing plus a before-recording tool fix.
 Goal (one sentence): show that each changing display region is cleared and redrawn correctly, preserve the existing screen appearance, and achieve at least a 5% paired improvement in max-knob FPS without a D27 regression.
-Files the agent may change after approval: tools/baseline.py (BEFORE recording only), .gitignore (ignore baseline sidecars), then pygame_display.py (P1R); this file for the proposal and report. The owner untracks only the two named BEFORE JSON files.
+Files changed for this approved work: tools/baseline.py (BEFORE recording only), .gitignore (ignore JSON snapshots), local docs/PLAN.md section 12.10 (owner-approved correction), pygame_display.py (P1R, still pending), and this stage file. The JSON comparison snapshots are temporary and are not staged.
 Files it must not touch: server.py, state.py, tuning.py, core/*, any other tool, baseline references, website/UI wording, unit files or files outside this stage.
 Names read from server: the 38 manifest entries must not change (tools/proof.py facade before and after).
 Decisions already made: preserve rejected P1 history; use accepted dev for BEFORE; retain whole-screen pygame.display.flip; do not lower gallery rate or use partial display updates.
-Open decisions: none before the next gate. P1R is approved; the owner must commit/cherry-pick the tool fix and collect the BEFORE results before display implementation.
+Open decisions: none. P1R is approved and the Pi/Mac BEFORE checks have passed; implementation may proceed on `stage/DISP2`.
 Tests and pass rule: T1, T2, T4 (unchanged), T11, proof.py facade and focused static checks; Pi T6 (3-run paired median) plus the dedicated-screen manual checklist in 2.11.3. No reference updates.
 Stop rule: do not change another file, tune a value, or proceed past an unresolved question without owner approval.
 Approval phrase for this amended proposal: APPROVED DISP2 P1R.
@@ -369,10 +369,10 @@ if __name__ == "__main__":
 | Q-4 | Add a new screen-test harness or subcommand | **No for P1R.** Use current checks plus the explicit Pi screen checklist; a harness is a separate proposal |
 | Q-5 | Update the gallery at a lower rate than the other regions if partial updates do not help | **Not unless phase 0 says so** (coarser ticker steps) |
 | Q-6 | Flame graphs (`.svg`, 30 to 100 KB each) | **Stay outside the repo** (`~/disp2_*.svg` on the Pi); this file gets their file names, sizes and the summary tables, never the raw files |
-| Q-7 | BEFORE-run behavior needed for the requested `dev_before` flow | **Resolved by owner: fix the tool.** Plan 12.10 says `pi-check --before` writes only ignored sidecars, but `tools/baseline.py` appends results to the tracked stage file. The proposed fix records BEFORE output in sidecars and folds it into the stage file on AFTER. |
+| Q-7 | BEFORE-run behavior needed for the requested `dev_before` flow | **Resolved:** `pi-check --before` appends its timestamped results directly to this stage file and keeps only the ignored JSON comparison snapshot. |
 | Q-8 | Where the approved tool fix must land before the Pi BEFORE run | **Resolved by owner:** tool-only commit on `stage/DISP2`, then owner cherry-picks that single commit to `dev`; rejected P1 history remains intact and the display fix stays on `stage/DISP2`. |
 | Q-9 | Minimum paired max-knob FPS gain for P1R acceptance | **Resolved by owner:** require at least 5% median gain over the same-day BEFORE median. D27 also applies and screen correctness is an unconditional gate. |
-| Q-10 | Sidecar files used by the requested BEFORE flow | **Resolved by owner:** add precise ignore rules, untrack only `docs/stages/.before_pi.json` and `.before_sandbox.json`, preserve their local contents, and ignore `.before_*.md` / `.pi_result_*.json`. |
+| Q-10 | Sidecar files used by the requested BEFORE flow | **Resolved:** retain only ignored JSON comparison snapshots; do not create Markdown result sidecars. Preserve `DISP2-P1.md`. |
 
 ### 2.11 Revised P1 proposal (P1R; replaces the rejected P1 design)
 
@@ -390,16 +390,27 @@ P1R will:
 No P1R rendering code is written until `APPROVED DISP2 P1R`. If a region cannot be isolated without changing font rasterization, placement, layering, or screen pixels, stop and amend this proposal instead of approximating.
 
 #### 2.11.2 `pi-check --before` recording fix
-`tools/baseline.py` and `.gitignore` must be corrected before any new BEFORE run, then their tool-only commit is cherry-picked by the owner from `stage/DISP2` to `dev`. The owner also removes only `docs/stages/.before_pi.json` and `.before_sandbox.json` from Git tracking with `git rm --cached`; their local contents stay on disk. Ignore `.before_*.json`, `.before_*.md`, and `.pi_result_*.json` under `docs/stages/`.
-1. `pi-check DISP2 --before` writes the complete Markdown output to `docs/stages/.before_<mode>.md` and values to `.before_<mode>.json`; it must not append to `docs/stages/DISP2.md` or save a BEFORE result as the latest AFTER result.
-2. Static and live BEFORE invocations for the same stage/mode accumulate in those sidecars, so static T1/T2/T4/T11 and live T6 are all kept. A stage-ID mismatch must be reported and must not silently be compared or folded.
-3. The next matching AFTER invocation folds the BEFORE Markdown into the canonical stage file before that AFTER block, once only. AFTER still compares its startup/ledger data to the BEFORE JSON. Keep the existing reference values unchanged.
-4. Verify the behavior using the real DISP2 sandbox BEFORE/AFTER pair and Pi BEFORE/AFTER pair. The BEFORE commands must leave the tracked stage file unchanged; AFTER must place the saved BEFORE block before AFTER in `DISP2.md`.
+The earlier BEFORE-recording attempts split human-readable results across files.
+The corrected behavior keeps every human-readable result in this stage file:
+1. `pi-check DISP2 --before` appends its complete timestamped Markdown output
+   directly to `docs/stages/DISP2.md`. It keeps only the ignored JSON snapshot
+   needed for comparisons; it creates no `.before_*.md` file.
+2. Static and live BEFORE invocations each append their own block, preserving
+   all results. A stage-ID mismatch in the JSON snapshot remains an explicit
+   error.
+3. AFTER appends its result directly to the same stage file. Static startup
+   checks compare against the JSON snapshot where supported; T6 still uses
+   D27, and its median is paired with the latest BEFORE T6 result by the
+   owner. No Markdown is folded or duplicated.
+4. The owner-supplied Pi BEFORE output is recorded below with its original
+   timestamps. The 17:20 sandbox snapshot matches the Mac-specific references.
+5. After Pi T6 AFTER has been recorded, remove the exact ignored JSON
+   comparison files; no human-readable result remains outside this file.
 
 #### 2.11.3 Verification and acceptance gates
 | Area | Pass rule |
 |---|---|
-| Before-recording tool fix | T1/T2/T4/T11 run successfully; BEFORE leaves the tracked stage file unchanged; AFTER folds the matching BEFORE blocks into `DISP2.md` exactly once |
+| Before-recording tool fix | T1/T2/T4/T11 pass; BEFORE appends directly to `DISP2.md`; AFTER appends once; no Markdown sidecar is created |
 | Code/static checks | T1, T2 with no unexpected `[CONFIG]` warning, T4 digest identical to the existing reference, T11 identical; proof `facade` 38/38, `undefined pygame_display.py`, `imports-exist pygame_display.py`, `layering pygame_display.py`, `cycles`, `loggers`, and `side-effects` PASS |
 | Dedicated Pi screen | No stale pixels while all six knobs move 0 → middle → 1023 → 0; labels/values remain legible and return cleanly; no filled rectangles; gallery, live feed, capture/latest, countdown, flash and printing overlay still look correct |
 | T6 live numbers | Three-run paired median; max FPS at least 5% above BEFORE, idle FPS at least 90% of reference, RSS no more than +10 MB, temperature reported per D70; no camera frame-ID stall |
@@ -419,7 +430,10 @@ Not run: effect timing T5, any tuning/reference update, partial display updates,
 
 ## 3. Owner commands (copy-paste, in execution order)
 
-**P1R was approved by the owner on 13 Dec 2026.** The BEFORE-tool correction is prepared; display implementation remains gated on successful fresh BEFORE checks. Run each block only after the previous gate passes. Mac commands run in the repository; Pi commands run in `~/glitchbooth`. Preserve `DISP2-P1.md`; do not run `ref --update`. Only the owner performs Git write operations. If a command's expected output differs, stop at that step and keep the booth in the stated safe state.
+**P1R was approved by the owner on 13 Dec 2026.** The Pi and sandbox BEFORE checks have passed and are recorded in this file. Steps 1–7 below describe completed setup; do not repeat them. Continue at Step 8. The revised tool writes readable BEFORE and AFTER results directly to this file; no Markdown results sidecar is used. Preserve `DISP2-P1.md`; do not run `ref --update`. Only the owner performs Git write operations. Stop on any failed gate.
+
+<details>
+<summary>Completed BEFORE setup instructions — historical; do not rerun</summary>
 
 ### Step 1: Mac — verify the approved proposal and current branch
 ```bash
@@ -589,6 +603,243 @@ trap - EXIT
 ```
 Expected: sandbox checks pass; BEFORE data is kept in ignored sidecars and `docs/stages/DISP2.md` is unchanged. If a BEFORE run edits the stage file or leaves visible tracked changes, stop and report the output rather than switching branches.
 
+</details>
+
+### Owner action before Step 8: publish the consolidated record and recorder fix
+The Pi BEFORE measurements are already captured; do not rerun them. On the Mac,
+review and publish the three pending files on `stage/DISP2`:
+```bash
+set -e
+cd /Users/gelerli/Desktop/glitch-booth-git
+git status --short --branch
+git diff --check -- .gitignore tools/baseline.py
+git diff -- .gitignore tools/baseline.py docs/stages/DISP2.md
+git diff --cached --exit-code
+git add .gitignore tools/baseline.py docs/stages/DISP2.md
+git diff --cached --name-status
+git commit -m "DISP2: keep BEFORE results in stage record"
+git push origin stage/DISP2
+```
+Expected: only `.gitignore`, `tools/baseline.py`, and `docs/stages/DISP2.md`
+are committed. `docs/PLAN.md` stays local and is not staged. Do not stage
+ignored JSON snapshots or create/commit Markdown sidecars. Stop if the diff
+contains another path or the stage record is missing any of the three Pi
+BEFORE blocks.
+
+### Current Step 8: Mac — implement P1R and verify it locally
+The BEFORE checks are already complete and recorded above. Do not rerun
+BEFORE, redo the accepted `dev` checks, or create a `.before_pi.md` file.
+Proceed only after the owner has published this consolidated record and the
+one-file BEFORE recorder fix on `stage/DISP2`.
+
+On the Mac, confirm the expected branch and clean worktree before editing:
+```bash
+set -e
+cd /Users/gelerli/Desktop/glitch-booth-git
+git status --short --branch
+```
+Expected: `stage/DISP2`, with no unreviewed changes. If Pi's local
+`docs/stages/DISP2.md` BEFORE output is still uncommitted, do not switch its
+branch or discard it; first verify every Pi block above is present in the
+published canonical file.
+
+Implement only the approved P1R changes in `pygame_display.py`: clear and
+redraw each changed region's full bounds, including each knob row; repaint the
+moving ticker band; preserve the existing text/font, positions, colors,
+layering, rotation and whole-screen flip. Do not add a repaint timer, alter
+the browser preview, or touch unrelated files.
+
+Run the focused checks and Mac sandbox AFTER:
+```bash
+set -e
+cd /Users/gelerli/Desktop/glitch-booth-git
+test ! -e /tmp/disp2-p1r-sandbox-pycache
+cleanup() {
+  rm -rf /tmp/disp2-p1r-sandbox-pycache
+}
+trap cleanup EXIT
+export PYTHONPYCACHEPREFIX=/tmp/disp2-p1r-sandbox-pycache
+/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python -m py_compile pygame_display.py tools/baseline.py
+/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python tools/proof.py facade
+/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python tools/proof.py undefined pygame_display.py
+/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python tools/proof.py imports-exist pygame_display.py
+/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python tools/proof.py layering pygame_display.py
+/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python tools/proof.py cycles
+/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python tools/proof.py loggers
+/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python tools/proof.py side-effects
+/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python tools/baseline.py pi-check DISP2 --sandbox
+git diff --check -- pygame_display.py
+test ! -e docs/stages/.before_sandbox.md
+cleanup
+trap - EXIT
+```
+Expected: proofs and sandbox T1/T2/T4/T11 all PASS; sandbox digest is
+`d84ed20a07e6e5b9f6b05560`; no Markdown sidecar is created; output is appended
+to this file. Any failure or digest mismatch stops the flow—do not update a
+reference.
+
+### Current Step 9: Owner — publish the display change
+Review the diff, then publish only the implementation and this stage record:
+```bash
+set -e
+cd /Users/gelerli/Desktop/glitch-booth-git
+git status --short --branch
+git diff --stat
+git diff -- pygame_display.py docs/stages/DISP2.md
+git diff --cached --exit-code
+git add pygame_display.py docs/stages/DISP2.md
+git diff --cached --name-status
+git commit -m "DISP2: redraw changed display regions"
+git push origin stage/DISP2
+```
+Expected: only `pygame_display.py` and `docs/stages/DISP2.md` are committed;
+the Pi can then pull the tested AFTER code. If any other path is staged, stop
+and review it before committing.
+
+### Current Step 10: Pi — run AFTER checks and inspect the dedicated screen
+First confirm the published BEFORE results are in the canonical stage file.
+If the Pi still has an uncommitted BEFORE edit to `docs/stages/DISP2.md`, stop
+before switching branches. Only if the Pi status shows that file as its sole
+local change, and the published stage file contains all three timestamps,
+the owner may discard that duplicate local edit:
+```bash
+set -e
+cd ~/glitchbooth
+git fetch origin
+git status --short --branch
+git show origin/stage/DISP2:docs/stages/DISP2.md | grep -F '2026-12-13 16:47:39'
+git show origin/stage/DISP2:docs/stages/DISP2.md | grep -F '2026-12-13 17:07:26'
+git show origin/stage/DISP2:docs/stages/DISP2.md | grep -F '2026-12-13 17:19:21'
+git diff -- docs/stages/DISP2.md
+if test -n "$(git status --porcelain | grep -v 'docs/stages/DISP2.md' || true)"; then
+  echo "STOP: another local path is modified"
+  exit 1
+fi
+test -n "$(git status --porcelain -- docs/stages/DISP2.md)"
+git restore --source=HEAD -- docs/stages/DISP2.md
+git status --short --branch
+```
+Expected: all three grep commands find their timestamps; before `git restore`,
+the only modified path is `docs/stages/DISP2.md` and its diff contains only
+the BEFORE results already present on `origin/stage/DISP2`. If any condition
+differs, stop and do not restore or switch branches. Otherwise:
+```bash
+set -e
+cd ~/glitchbooth
+sudo -A systemctl stop glitchbooth.service
+sudo -A systemctl show -p ActiveState --value glitchbooth.service
+git status --short --branch
+git switch stage/DISP2
+git pull --ff-only
+git status --short --branch
+test ! -e /tmp/disp2-p1r-pi-pycache
+cleanup() {
+  rm -rf /tmp/disp2-p1r-pi-pycache
+}
+trap cleanup EXIT
+PYTHONPYCACHEPREFIX=/tmp/disp2-p1r-pi-pycache \
+  .venv/bin/python tools/baseline.py pi-check DISP2
+cleanup
+trap - EXIT
+```
+Expected: service reports `inactive`; Pi is on clean `stage/DISP2`; T1/T2/T4/
+T11 PASS and are appended to this file. The digest remains
+`26e04a98e011eb3979c89bfd`. If any static check fails, leave the booth
+stopped, preserve the output, and do not start the service.
+
+After static checks pass:
+```bash
+set -e
+sudo -A systemctl start glitchbooth.service
+sudo -A systemctl --no-pager --full status glitchbooth.service
+```
+Expected: `active (running)`. Check the **dedicated Pi screen**, not just the
+browser preview:
+1. Compare text sharpness and placement with the working `dev` screen.
+2. Move each of the six knobs from 0 through a middle value to 1023, then
+   return it to 0; every row must update cleanly with no leftover glyphs or
+   filled rectangles.
+3. Watch the live feed and ticker for at least 15 seconds; updates must not
+   depend on a periodic full-screen repaint.
+4. Check gallery ticker, capture-to-latest, countdown, flash, and printing
+   overlay; record each result and any visible failure in this file.
+
+If the visual checks pass, run exactly one three-run T6 AFTER set:
+```bash
+set -e
+cd ~/glitchbooth
+.venv/bin/python tools/baseline.py pi-check DISP2 --live --runs 3
+```
+Expected: T6 PASS and results appended to this file. In addition to D27, the
+max-knob median must be at least `8.6829 FPS` (5% above the latest BEFORE
+median of `8.2694 FPS`); idle FPS must remain at least 90% of reference, RSS
+within +10 MB, and temperature is reported (D70: advisory, not a standalone
+failure). The earlier
+BEFORE max medians differed by 9.8%, so a value near this 5% boundary is a
+noisy performance comparison; report the number, do not claim a proven speed
+gain. No 15-minute soak is required for this focused display correction.
+
+### Current Step 11: Pi — record the outcome and return to the owner
+After Pi static, visual, and T6 evidence is present in this one file:
+```bash
+set -e
+cd ~/glitchbooth
+git status --short --branch
+git diff -- docs/stages/DISP2.md
+git diff --cached --exit-code
+```
+Expected: the only Pi-side change is this stage record. The owner reviews and
+pushes only `docs/stages/DISP2.md`:
+```bash
+set -e
+cd ~/glitchbooth
+git add docs/stages/DISP2.md
+git diff --cached --name-status
+git commit -m "DISP2: record Pi P1R results"
+git push origin stage/DISP2
+```
+Expected: only `docs/stages/DISP2.md` is staged and the push succeeds. Never
+change or delete `DISP2-P1.md`. After the result is safely published, remove
+only the temporary comparison snapshots:
+```bash
+rm -f docs/stages/.before_pi.json docs/stages/.pi_result_pi_DISP2.json
+test ! -e docs/stages/.before_pi.md
+```
+Expected: the human-readable evidence remains in `DISP2.md`; no BEFORE
+Markdown sidecar exists. If any check or visual item fails, preserve the
+failed evidence first and do not update references.
+
+### Current Step 12: Owner — accept or roll back
+The owner pulls the Pi's stage-file update on Mac and checks all gates. Any
+failed check, stale pixels, poor text, or threshold failure means P1R is NOT
+ACCEPTED. First preserve/publish the failure block; then, with the Pi service
+stopped, roll back to the accepted `dev` code:
+```bash
+set -e
+cd ~/glitchbooth
+sudo -A systemctl stop glitchbooth.service
+git switch dev
+git pull --ff-only
+sudo -A systemctl start glitchbooth.service
+sudo -A systemctl --no-pager --full status glitchbooth.service
+```
+Expected: Pi is back on accepted `dev` and the service is `active (running)`.
+Do not rewrite history, update references, or delete rejected-P1 evidence.
+
+After the final stage record is safely on the Mac and no reference update is
+planned, remove only the temporary Mac comparison snapshots:
+```bash
+set -e
+cd /Users/gelerli/Desktop/glitch-booth-git
+rm -f docs/stages/.before_sandbox.json docs/stages/.pi_result_sandbox_DISP2.json
+test ! -e docs/stages/.before_sandbox.md
+```
+Expected: all readable results remain in `DISP2.md`; no Markdown result
+sidecar remains.
+
+<details>
+<summary>Superseded C-onward commands from the previous draft — do not run</summary>
+
 ### Step 8: Mac — implement P1R on `stage/DISP2` and run AFTER checks
 Only after both Pi and sandbox BEFORE pass:
 ```bash
@@ -725,6 +976,8 @@ git push origin stage/DISP2
 ```
 Expected: only `docs/stages/DISP2.md` is committed. The owner makes the final acceptance decision; no merge or reference update is authorized by this proposal.
 
+</details>
+
 ---
 
 ## 4. Report
@@ -754,21 +1007,46 @@ Expected: only `docs/stages/DISP2.md` is committed. The owner makes the final ac
 - The copied Pi output below is the complete historical evidence. No Pi AFTER T1/T2/T4/T11 or screen-identity proof was recorded. No references were updated.
 - The previous stage text incorrectly said Pi live checks and screen-identity checks had not run; the consolidated source records what actually ran.
 
-**P1R BEFORE-tool correction (Mac)**
+**P1R BEFORE results and recording correction**
 
-- Owner approval: `APPROVED DISP2 P1R`, 13 Dec 2026. Display code has not been changed.
-- `tools/baseline.py` now writes `--before` Markdown and values to ignored sidecars only; static and live runs for the same stage/mode accumulate. BEFORE does not append to the stage file or become the latest Pi result.
-- Matching AFTER runs prepend the stored BEFORE record once, then append AFTER. Stage mismatches and orphaned sidecars stop with an explicit error. The JSON snapshot remains for startup/ledger comparison; the folded Markdown sidecar is removed.
-- `.gitignore` now matches only `docs/stages/.before_*.json`, `.before_*.md`, and `.pi_result_*.json`. The owner still needs to untrack the two approved `.before_*.json` files in the tool-only commit; their local contents are preserved.
-- Isolated temporary-copy checks: T1, T2, T4 and T11 **PASS**; static and mocked-live BEFORE blocks accumulated; the tracked stage record remained unchanged during BEFORE; AFTER placed both blocks before its result and a repeat did not duplicate them. Mismatched and orphaned sidecar guards **PASS**. `git check-ignore` matched all three approved patterns.
-- Syntax and `git diff --check` for `tools/baseline.py` / `.gitignore`: **PASS**. Black `--check` reports the file would be reformatted both at current HEAD and with this change; no unrelated formatting was applied, and all added Python lines are within 88 columns.
-- Pi BEFORE, Pi T6, dedicated-screen checks, and all P1R display tests are **not run**. No baseline reference was changed.
+- Owner approval: `APPROVED DISP2 P1R`, 13 Dec 2026. Display code has not yet
+  been changed.
+- Pi static T1/T2/T4/T11 passed at 16:47:39. Pi T6 passed at 17:07:26 and
+  17:19:21; both met D27. Mac sandbox T1/T2/T4/T11 passed at 17:20:15.
+- Pi max-FPS medians are 9.17 and 8.27, a 0.90 FPS spread (9.8% of the
+  earlier median). Both runs meet D27. The 5% performance target is therefore
+  noisy relative to the observed baseline spread; the latest-baseline target
+  is 8.6829 FPS.
+- The Mac digest `d84ed20a07e6e5b9f6b05560` and Pi digest
+  `26e04a98e011eb3979c89bfd` each match their platform-specific reference
+  (Plan P3). This is not a cross-platform digest failure.
+- The owner supplied the Pi output in chat; all three blocks are copied into
+  this file with their original timestamps. The available Mac sandbox snapshot
+  values are summarized here; its full 17:20:15 console output was not
+  retained.
+- The pending `tools/baseline.py` change appends BEFORE and AFTER Markdown
+  directly to this stage file; only the ignored JSON comparison snapshot is
+  temporary. No `.before_*.md` result file is part of the flow.
+- A throwaway `tmp-test` check of the pending recorder change passed: static
+  BEFORE, live BEFORE and AFTER each appended once to one stage file; the JSON
+  snapshot accumulated both BEFORE values; no Markdown sidecar was created.
+- The Mac `py_compile` check for `tools/baseline.py` passed with bytecode
+  redirected outside the repository. No display implementation was changed.
+- The Mac snapshot at 17:20:15 records tuning hash
+  `275a7e187eeade13`, digest `d84ed20a07e6e5b9f6b05560`, ledger
+  `0c768d564d82eac4623d2586`, and warm-up
+  `52085fa024a839a02323b545`. The full raw console block for that timestamp
+  is not present in the stage record; these exact values came from the
+  saved JSON snapshot.
+- P1R is viable to continue for the screen-correctness fix. A single Pi
+  AFTER T6 set and the dedicated-screen checklist remain; no extra BEFORE run
+  or 15-minute soak is required. No reference is changed.
 
 ## 5. Sandbox results (MacBook)
-*(Tool-written by `tools/baseline.py pi-check DISP2 --sandbox`. No P1R results have been run yet.)*
+*(Tool-written by `tools/baseline.py pi-check DISP2 --sandbox`. No P1R AFTER results have been run yet.)*
 
 ## 6. Pi results
-*(Tool-written or appended by the owner's commands on the Pi. Never edited by the author. Historical phase-0 and rejected-P1 results follow; new P1R results have not been run.)*
+*(Tool-written or appended by the owner's commands on the Pi. Never edited by the author. Historical phase-0 and rejected-P1 results follow; no P1R AFTER results have been run yet.)*
 
 ## 7. Review
 *(Reviewer session only appends here.)*
@@ -1747,4 +2025,110 @@ idle fps: PASS; median=14.97, reference=14.95
 idle rss: PASS; median=318.48, reference=326.61
 idle temp: PASS; median=58.20, reference=58.20
 median readings: {'max': {'fps': 8.419164331637507, 'rss': 317.38, 'temp': 63.7}, 'idle': {'fps': 14.971283370155723, 'rss': 318.48, 'temp': 58.2}}
+```
+
+## Pi results — P1R BEFORE (owner-supplied; original output)
+
+- **Stage:** `DISP2`
+- **Timestamp:** 2026-12-13 16:47:39
+- **Mode:** pi
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T1 py_compile | PASS |
+| T2 import + startup | PASS |
+| T4 digest | PASS |
+| T11 ledger + warmup | PASS |
+
+### `py_compile (46 files)`
+```
+compiled 46 file(s)
+```
+### `/home/glitchbooth/glitchbooth/.venv/bin/python -X importtime -c "..."`
+```
+GB_SYS_MODULES_ORDER=["config", "config.paths", "telemetry", "ops", "ops.logging_setup", "config.env", "config.settings", "tuning", "state", "core", "core.effects", "core.scale", "core.effects.ascii_matrix", "ops.notice", "ops.fsutil", "core.effects.crt", "core.noise", "core.effects.bitwise_databend", "core.effects.block_shuffle", "core.effects.chroma_bleed", "core.effects.chroma_shift", "core.effects.contour_ripple", "core.effects.data_mosh", "core.effects.fisheye", "core.effects.jpeg_crush", "core.effects.melt", "core.effects.moire_overlay", "core.effects.packet_corruption", "core.effects.pixellation", "core.palettes", "core.effects.posterize", "core.effects.scanline_ridge", "core.effects.signal_drift", "core.effects.slice_glitch", "core.effects.vertical_roll", "core.pipeline", "server"]
+disabled effects: []
+legacy -X importtime order (diagnostic only): config, config.paths, telemetry, ops, ops.logging_setup, config.env, config.settings, tuning, state, core, core.effects, core.scale, core.effects.ascii_matrix, ops.notice, ops.fsutil, core.effects.crt, core.noise, core.palettes, core.pipeline, server
+```
+### `tools/baseline.py digest`
+```
+frames 275 pixel digest 26e04a98e011eb3979c89bfd
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+expected digest: 26e04a98e011eb3979c89bfd
+```
+### `tools/baseline.py ledger (+ --warmup)`
+```
+ledger vectors 60 digest 0c768d564d82eac4623d2586
+wiring: 0:ascii_matrix|1:signal_drift+contour_ripple+fisheye+vertical_roll|2:posterize|3:scanline_ridge|4:pixel_damage+melt+data_mosh|5:chroma_shift+slice_glitch+packet_corruption+block_shuffle+chroma_bleed+bitwise_databend|w:vertical_roll=0.9-1,signal_drift=0-0.8,fisheye=0.7-1,contour_ripple=0.8-1,melt=0.35-1,data_mosh=0.2-1,packet_corruption=0.1-1,block_shuffle=0.7-1,bitwise_databend=0.9-1,chroma_bleed=0.5-1,chroma_shift=0.2-1
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+warmup frames 12 pixel digest ba3557c4f70739fcfbb01e30
+expected ledger: 0c768d564d82eac4623d2586 | expected warmup: ba3557c4f70739fcfbb01e30
+```
+
+## Pi results — P1R BEFORE T6 (owner-supplied; original output)
+
+- **Stage:** `DISP2`
+- **Timestamp:** 2026-12-13 17:07:26
+- **Mode:** pi
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T6 live | PASS |
+
+**Thresholds used:**
+- D27 (Plan 12.5), median of 3 runs: FPS >= 90% of reference, RSS <= +10 MB, temperature <= +3 C for max and idle
+
+### `tools/baseline.py pi-check --live --runs 3`
+```
+Service control: the tool does not start or stop the service.
+run 1 max: {'fps': 9.169369911720317, 'frame_id_advanced': True, 'rss': 313.25, 'temp': 63.1, 'elapsed': 60.00292420387268}
+run 1 idle: {'fps': 14.954604310398015, 'frame_id_advanced': True, 'rss': 311.72, 'temp': 58.2, 'elapsed': 60.004982709884644}
+run 2 max: {'fps': 8.426545005049274, 'frame_id_advanced': True, 'rss': 315.3, 'temp': 64.2, 'elapsed': 60.00279784202576}
+run 2 idle: {'fps': 14.97115923564894, 'frame_id_advanced': True, 'rss': 315.73, 'temp': 58.2, 'elapsed': 60.00183963775635}
+run 3 max: {'fps': 9.619571938376332, 'frame_id_advanced': True, 'rss': 328.56, 'temp': 62.0, 'elapsed': 60.003211975097656}
+run 3 idle: {'fps': 14.954491381705974, 'frame_id_advanced': True, 'rss': 328.77, 'temp': 58.2, 'elapsed': 60.00197100639343}
+memory_rss_mb after captures: {3: 363.91, 6: 363.91, 10: 363.91}
+max fps: PASS; median=9.17, reference=8.36
+max rss: PASS; median=315.30, reference=323.09
+max temp: PASS; median=63.10, reference=63.10
+idle fps: PASS; median=14.95, reference=14.95
+idle rss: PASS; median=315.73, reference=326.61
+idle temp: PASS; median=58.20, reference=58.20
+median readings: {'max': {'fps': 9.169369911720317, 'rss': 315.3, 'temp': 63.1}, 'idle': {'fps': 14.954604310398015, 'rss': 315.73, 'temp': 58.2}}
+```
+
+## Pi results — P1R BEFORE T6 (owner-supplied; original output)
+
+- **Stage:** `DISP2`
+- **Timestamp:** 2026-12-13 17:19:21
+- **Mode:** pi
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T6 live | PASS |
+
+**Thresholds used:**
+- D27 (Plan 12.5), median of 3 runs: FPS >= 90% of reference, RSS <= +10 MB, temperature <= +3 C for max and idle
+
+### `tools/baseline.py pi-check --live --runs 3`
+```
+Service control: the tool does not start or stop the service.
+run 1 max: {'fps': 7.935721129875964, 'frame_id_advanced': True, 'rss': 367.8, 'temp': 65.3, 'elapsed': 60.00322820377368}
+run 1 idle: {'fps': 14.971381798500163, 'frame_id_advanced': True, 'rss': 372.69, 'temp': 59.3, 'elapsed': 60.003278255462646}
+run 2 max: {'fps': 8.30267943585071, 'frame_id_advanced': True, 'rss': 310.17, 'temp': 62.6, 'elapsed': 60.002869606018066}
+run 2 idle: {'fps': 14.954610430468817, 'frame_id_advanced': True, 'rss': 318.28, 'temp': 58.2, 'elapsed': 60.002089738845825}
+run 3 max: {'fps': 8.269437174226724, 'frame_id_advanced': True, 'rss': 319.55, 'temp': 63.7, 'elapsed': 60.00212478637695}
+run 3 idle: {'fps': 14.954648075210208, 'frame_id_advanced': True, 'rss': 320.06, 'temp': 59.3, 'elapsed': 60.002068281173706}
+memory_rss_mb after captures: {3: 320.06, 6: 320.06, 10: 320.06}
+max fps: PASS; median=8.27, reference=8.36
+max rss: PASS; median=319.55, reference=323.09
+max temp: PASS; median=63.70, reference=63.10
+idle fps: PASS; median=14.95, reference=14.95
+idle rss: PASS; median=320.06, reference=326.61
+idle temp: PASS; median=59.30, reference=58.20
+median readings: {'max': {'fps': 8.269437174226724, 'rss': 319.55, 'temp': 63.7}, 'idle': {'fps': 14.954648075210208, 'rss': 320.06, 'temp': 59.3}}
 ```
