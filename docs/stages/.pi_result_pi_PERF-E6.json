@@ -1,0 +1,16 @@
+{
+  "stage": "PERF-E6",
+  "mode": "pi",
+  "passed": true,
+  "timestamp": "2026-12-09 14:19:10",
+  "values": {
+    "live": {
+      "fps_max": 5.668434529311421,
+      "rss_max_mb": 327.145,
+      "temp_max_c": 64.8,
+      "fps_idle": 14.929689190732947,
+      "rss_idle_mb": 333.735,
+      "temp_idle_c": 62.55
+    }
+  }
+}

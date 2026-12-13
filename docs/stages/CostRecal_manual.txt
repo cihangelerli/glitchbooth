@@ -1,0 +1,9 @@
+frame_id A/B: 11541 12061 | last_frame_time A/B: 1796553767.0963993 1796553827.0787458
+FPS: 8.67   (over 60.0 s of booth time, 60.0 s on the clock)
+memory_rss_mb: 338.28 | cpu_temp: 64.2'C
+frame_id A/B: 12475 12935 | last_frame_time A/B: 1796553876.2629502 1796553936.3112497
+FPS: 7.66   (over 60.0 s of booth time, 60.0 s on the clock)
+memory_rss_mb: 339.52 | cpu_temp: 65.9'C
+frame_id A/B: 14525 14890 | last_frame_time A/B: 1796554150.7131488 1796554210.6941192
+FPS: 6.09   (over 60.0 s of booth time, 60.0 s on the clock)
+memory_rss_mb: 342.67 | cpu_temp: 65.3'C

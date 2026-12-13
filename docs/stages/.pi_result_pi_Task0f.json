@@ -1,0 +1,16 @@
+{
+  "stage": "Task0f",
+  "mode": "pi",
+  "passed": false,
+  "timestamp": "2026-12-06 12:33:23",
+  "values": {
+    "live": {
+      "fps_max": 0.0,
+      "rss_max_mb": 308.88,
+      "temp_max_c": 64.2,
+      "fps_idle": 0.0,
+      "rss_idle_mb": 309.44,
+      "temp_idle_c": 59.8
+    }
+  }
+}

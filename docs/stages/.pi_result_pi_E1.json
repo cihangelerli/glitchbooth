@@ -1,0 +1,49 @@
+{
+  "stage": "E1",
+  "mode": "pi",
+  "passed": false,
+  "timestamp": "2026-11-30 19:28:03",
+  "values": {
+    "tuning_hash": "e5beba032cba099a",
+    "digest": "26e04a98e011eb3979c89bfd",
+    "disabled_effects": [],
+    "labels": [
+      "ASCII Matrix",
+      "Signal Drift",
+      "Posterize",
+      "Scanline Ridge",
+      "Pixel Damage",
+      "Chroma Shift"
+    ],
+    "ledger_digest": "3e516be3cf6de7e3f31cae00",
+    "warmup_digest": "ba3557c4f70739fcfbb01e30",
+    "timing": {
+      "sum_effects_ms": 75.85,
+      "whole_pipeline_ms": {
+        "1023": 86.91,
+        "512": 56.03,
+        "0": 0.74
+      },
+      "effects_mean_ms": {
+        "scanline_ridge": 13.07,
+        "pixellation": 0.62,
+        "vertical_roll": 0.08,
+        "signal_drift": 1.46,
+        "fisheye": 8.14,
+        "contour_ripple": 5.3,
+        "melt": 16.04,
+        "data_mosh": 0.23,
+        "packet_corruption": 1.82,
+        "block_shuffle": 0.22,
+        "ascii_matrix": 7.56,
+        "bitwise_databend": 2.7,
+        "posterize": 8.3,
+        "chroma_bleed": 6.96,
+        "chroma_shift": 2.63,
+        "slice_glitch": 0.03,
+        "crt overlay": 0.71,
+        "moire overlay": 0.0
+      }
+    }
+  }
+}

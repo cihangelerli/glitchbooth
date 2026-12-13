@@ -1,0 +1,16 @@
+{
+  "stage": "CostRecal",
+  "mode": "pi",
+  "passed": true,
+  "timestamp": "2026-12-06 13:41:58",
+  "values": {
+    "live": {
+      "fps_max": 5.551740628238715,
+      "rss_max_mb": 325.66,
+      "temp_max_c": 63.1,
+      "fps_idle": 14.904572737838887,
+      "rss_idle_mb": 327.66,
+      "temp_idle_c": 60.4
+    }
+  }
+}

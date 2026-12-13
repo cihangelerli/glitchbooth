@@ -1,0 +1,21 @@
+{
+  "stage": "E2",
+  "mode": "pi",
+  "passed": true,
+  "timestamp": "2026-12-07 11:39:30",
+  "values": {
+    "tuning_hash": "275a7e187eeade13",
+    "digest": "26e04a98e011eb3979c89bfd",
+    "disabled_effects": [],
+    "labels": [
+      "ASCII Matrix",
+      "Signal Drift",
+      "Posterize",
+      "Scanline Ridge",
+      "Pixel Damage",
+      "Chroma Shift"
+    ],
+    "ledger_digest": "0c768d564d82eac4623d2586",
+    "warmup_digest": "ba3557c4f70739fcfbb01e30"
+  }
+}
