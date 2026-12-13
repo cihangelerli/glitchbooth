@@ -938,22 +938,23 @@ try:
             # Draw Kiosk System Instructions Panel
             panel_y += len(KNOB_ROWS) * CLEARANCE_MARGIN + LINE_PADDING
 
-            # One divider line, not two: it stays where the second one was, so the
-            # instructions below it do not move.
-            panel_y += LINE_PADDING
-            pygame.draw.line(
-                virtual_canvas,
-                UI_GREEN,
-                (PADDING_LEFT, panel_y),
-                (PADDING_LEFT + VIDEO_RENDER_W, panel_y),
-                1,
-            )
-            panel_y += LINE_PADDING
+            if full_canvas_redraw:
+                # One divider line, not two: it stays where the second one was,
+                # so the instructions below it do not move.
+                panel_y += LINE_PADDING
+                pygame.draw.line(
+                    virtual_canvas,
+                    UI_GREEN,
+                    (PADDING_LEFT, panel_y),
+                    (PADDING_LEFT + VIDEO_RENDER_W, panel_y),
+                    1,
+                )
+                panel_y += LINE_PADDING
 
-            for line in UI_INSTRUCTIONS:
-                inst_surf = ui_text(line, UI_GREEN)
-                virtual_canvas.blit(inst_surf, (PADDING_LEFT, panel_y))
-                panel_y += CLEARANCE_MARGIN
+                for line in UI_INSTRUCTIONS:
+                    inst_surf = ui_text(line, UI_GREEN)
+                    virtual_canvas.blit(inst_surf, (PADDING_LEFT, panel_y))
+                    panel_y += CLEARANCE_MARGIN
 
         # ----------------------------------------------------------------------
         # PROFILE 3: LATEST SCREEN DISPLAY (ZERO-SCAN SPLICE INSERTIONS)
