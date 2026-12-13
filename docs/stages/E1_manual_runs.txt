@@ -1,0 +1,78 @@
+effect timing, 80 frames each, milliseconds per call (effect code only)
+effect              knob     mean      p95      max   mean@512
+scanline_ridge         3    13.02    13.07    13.16      20.09
+pixellation            4     0.62     0.63     0.65       0.63
+vertical_roll          1     0.08     0.08     0.09       0.00
+signal_drift           1     1.43     1.45     1.46       1.40
+fisheye                1     8.14     8.18     8.27       0.00
+contour_ripple         1     5.28     5.31     5.42       0.00
+melt                   4    15.84    16.12    20.55       2.88
+data_mosh              4     0.22     0.24     0.24       0.21
+packet_corruption      5     1.97     2.37     2.52       1.71
+block_shuffle          5     0.22     0.55     1.00       0.00
+ascii_matrix           0     7.54     7.66     7.78       7.47
+bitwise_databend       5     2.78     2.82     2.95       0.00
+posterize              2     8.58     8.63     8.70       8.49
+chroma_bleed           5     7.00     7.62     7.65       0.00
+chroma_shift           5     2.62     2.67     2.72       2.57
+slice_glitch           5     0.03     0.08     0.09       0.01
+crt overlay            -     0.70     0.72     0.73
+moire overlay          -     0.00     0.00     0.00
+sum of the effects above at max + crt + moire: 76.07 ms
+whole pipeline, all knobs 1023  mean   86.57  p95   87.50  max   87.85 ms  -> at most 11.6 frames per second
+whole pipeline, all knobs 512   mean   56.23  p95   56.95  max   57.05 ms  -> at most 17.8 frames per second
+whole pipeline, all knobs 0     mean    0.74  p95    0.77  max    0.78 ms  -> at most 1349.3 frames per second
+effect timing, 80 frames each, milliseconds per call (effect code only)
+effect              knob     mean      p95      max   mean@512
+scanline_ridge         3    13.19    13.26    13.38      20.23
+pixellation            4     0.62     0.63     0.65       0.63
+vertical_roll          1     0.08     0.09     0.09       0.00
+signal_drift           1     1.43     1.46     1.54       1.40
+fisheye                1     8.01     8.05     8.07       0.00
+contour_ripple         1     5.29     5.34     5.38       0.00
+melt                   4    15.96    16.26    16.49       2.93
+data_mosh              4     0.24     0.26     0.26       0.22
+packet_corruption      5     2.60     3.22     3.40       0.82
+block_shuffle          5     0.23     0.53     1.01       0.00
+ascii_matrix           0     7.59     7.70     7.80       7.45
+bitwise_databend       5     2.75     2.80     2.86       0.00
+posterize              2     8.55     8.63     8.73       8.46
+chroma_bleed           5     7.07     7.68     7.70       0.00
+chroma_shift           5     2.57     2.61     2.62       2.50
+slice_glitch           5     0.03     0.08     0.09       0.01
+crt overlay            -     0.70     0.72     0.73
+moire overlay          -     0.00     0.00     0.00
+sum of the effects above at max + crt + moire: 76.92 ms
+whole pipeline, all knobs 1023  mean   87.00  p95   87.85  max   88.07 ms  -> at most 11.5 frames per second
+whole pipeline, all knobs 512   mean   55.95  p95   56.75  max   56.86 ms  -> at most 17.9 frames per second
+whole pipeline, all knobs 0     mean    0.74  p95    0.77  max    0.78 ms  -> at most 1355.4 frames per second
+effect timing, 80 frames each, milliseconds per call (effect code only)
+effect              knob     mean      p95      max   mean@512
+scanline_ridge         3    13.05    13.12    13.16      20.36
+pixellation            4     0.62     0.63     0.63       0.63
+vertical_roll          1     0.08     0.08     0.09       0.00
+signal_drift           1     1.43     1.46     1.47       1.40
+fisheye                1     8.07     8.11     8.15       0.00
+contour_ripple         1     5.30     5.34     5.40       0.00
+melt                   4    15.86    16.27    16.43       2.91
+data_mosh              4     0.23     0.26     0.30       0.21
+packet_corruption      5     2.05     2.61     2.64       1.36
+block_shuffle          5     0.22     0.52     1.00       0.00
+ascii_matrix           0     7.60     7.70     7.77       7.49
+bitwise_databend       5     2.65     2.68     2.81       0.00
+posterize              2     8.54     8.59     8.62       8.46
+chroma_bleed           5     6.96     7.57     7.61       0.00
+chroma_shift           5     2.62     2.67     2.68       2.56
+slice_glitch           5     0.03     0.08     0.09       0.01
+crt overlay            -     0.70     0.73     0.76
+moire overlay          -     0.00     0.00     0.00
+sum of the effects above at max + crt + moire: 76.01 ms
+whole pipeline, all knobs 1023  mean   87.39  p95   88.75  max   89.01 ms  -> at most 11.4 frames per second
+whole pipeline, all knobs 512   mean   56.50  p95   57.30  max   75.75 ms  -> at most 17.7 frames per second
+whole pipeline, all knobs 0     mean    0.74  p95    0.77  max    0.78 ms  -> at most 1351.3 frames per second
+frame_id A/B: 2212 2542 | last_frame_time A/B: 1796107334.3609657 1796107394.3464525
+FPS: 5.50   (over 60.0 s of booth time, 60.0 s on the clock)
+memory_rss_mb: 331.14 | cpu_temp: 62.0'C
+frame_id A/B: 3074 3968 | last_frame_time A/B: 1796107436.6645358 1796107496.647282
+FPS: 14.90   (over 60.0 s of booth time, 60.0 s on the clock)
+memory_rss_mb: 331.55 | cpu_temp: 59.8'C
