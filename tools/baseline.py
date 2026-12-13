@@ -500,22 +500,79 @@ def _latest_pi_result(stage_id, mode, allow_failed=False):
 
 
 def _load_stage_before(stage_id, mode):
+    try:
+        data = _read_before_snapshot(stage_id, mode)
+    except ValueError as exc:
+        print(exc)
+        return None
+    if data is None:
+        return None
     path = ROOT_DIR / "docs" / "stages" / f".before_{mode}.json"
-    if not path.exists():
+    return data, f"{path.name} for stage {stage_id}"
+
+
+def _before_paths(mode):
+    stage_dir = ROOT_DIR / "docs" / "stages"
+    return (
+        stage_dir / f".before_{mode}.json",
+        stage_dir / f".before_{mode}.md",
+    )
+
+
+def _read_before_snapshot(stage_id, mode):
+    json_path, _md_path = _before_paths(mode)
+    if not json_path.exists():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        print(f"Could not read {path}: {exc}")
-        return None
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        message = f"ERROR: could not read BEFORE snapshot {json_path}: {exc}"
+        raise ValueError(message) from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"ERROR: BEFORE snapshot {json_path} is not a JSON object")
     if data.get("stage") != stage_id:
-        print(
-            f"Ref update refused: stage ID mismatch. "
-            f"Requested '{stage_id}', but {path.name} contains "
-            f"stage '{data.get('stage')}'."
+        raise ValueError(
+            f"ERROR: BEFORE snapshot stage mismatch: requested '{stage_id}', "
+            f"but {json_path.name} contains '{data.get('stage')}'."
         )
-        return None
-    return data, f"{path.name} for stage {stage_id}"
+    return data
+
+
+def _save_before_result(stage_id, mode, values, section_md):
+    json_path, md_path = _before_paths(mode)
+    before_data = _read_before_snapshot(stage_id, mode)
+    if md_path.exists() and before_data is None:
+        raise ValueError(
+            f"ERROR: {md_path.name} exists without its matching "
+            f"{json_path.name}; preserve or remove the orphaned sidecar first."
+        )
+    if before_data is not None and not md_path.exists():
+        before_data = None
+
+    merged = dict(before_data or {})
+    merged.update(values)
+    merged.update(
+        {
+            "stage": stage_id,
+            "mode": mode,
+            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "before_id": (
+                (before_data or {}).get("before_id") or str(time.time_ns())
+            ),
+        }
+    )
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    json_path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+
+    if md_path.exists():
+        previous_md = md_path.read_text(encoding="utf-8")
+        md_path.write_text(
+            previous_md.rstrip() + "\n\n" + section_md.rstrip() + "\n",
+            encoding="utf-8",
+        )
+    else:
+        md_path.write_text(section_md.rstrip() + "\n", encoding="utf-8")
+    return json_path, md_path
 
 
 def _save_pi_result(stage_id, mode, passed, values):
@@ -1284,10 +1341,25 @@ def cmd_pi_check(args):
     t_hash = _tuning_hash()
     online_mode = args.live or (args.soak is not None)
     result_values = {}
+    before_json_path, before_md_path = _before_paths(mode)
+
+    try:
+        before_data = _read_before_snapshot(args.stage, mode)
+    except ValueError as exc:
+        print(exc)
+        return 1
+    if before_md_path.exists() and before_data is None:
+        print(
+            f"ERROR: {before_md_path.name} exists without its matching "
+            f"{before_json_path.name}; preserve or remove the orphaned "
+            "sidecar first."
+        )
+        return 1
 
     if not sandbox and not online_mode:
         if not _check_service_stopped():
-            _save_pi_result(args.stage, mode, False, result_values)
+            if not args.before:
+                _save_pi_result(args.stage, mode, False, result_values)
             return 1
 
     results = []
@@ -1348,23 +1420,7 @@ def cmd_pi_check(args):
                 bootlog,
                 cfg_warns,
             ) = _run_t2(work)
-            # Load BEFORE snapshot from the git-ignored stage file (Problem 1 fix).
-            before_path = ROOT_DIR / "docs" / "stages" / f".before_{mode}.json"
-            before_sec = {}
-            if not args.before and before_path.exists():
-                try:
-                    bdata = json.loads(before_path.read_text(encoding="utf-8"))
-                    if bdata.get("stage") == args.stage:
-                        before_sec = bdata
-                    else:
-                        print(
-                            f"no BEFORE for {args.stage}: "
-                            f"run with --before first "
-                            f"(found stage={bdata.get('stage')!r} in {before_path.name})"
-                        )
-                except Exception as exc:
-                    print(f"warning: could not read {before_path}: {exc}")
-            elif not args.before and not before_path.exists():
+            if not args.before and before_data is None:
                 print(
                     f"no BEFORE for {args.stage}: run with --before first"
                 )
@@ -1375,17 +1431,17 @@ def cmd_pi_check(args):
             ]
             if cfg_warns:
                 t2_notes.append("CONFIG WARNINGS: " + "; ".join(cfg_warns))
-            if not args.before and before_sec:
-                if "sys_modules_order" not in before_sec:
+            if not args.before and before_data:
+                if "sys_modules_order" not in before_data:
                     t2_notes.append(
                         "NOTE: BEFORE snapshot has no sys_modules_order; "
                         "skipping module-order comparison (older snapshot)."
                     )
-                elif before_sec["sys_modules_order"] != sys_modules_order:
+                elif before_data["sys_modules_order"] != sys_modules_order:
                     ok2 = False
                     diff = list(
                         difflib.unified_diff(
-                            before_sec["sys_modules_order"],
+                            before_data["sys_modules_order"],
                             sys_modules_order,
                             fromfile="before_modules",
                             tofile="after_modules",
@@ -1393,10 +1449,10 @@ def cmd_pi_check(args):
                         )
                     )
                     t2_notes.append("module_order diff:\n" + "\n".join(diff[:30]))
-                if before_sec.get("bootlog") != bootlog:
+                if before_data.get("bootlog") != bootlog:
                     diff = list(
                         difflib.unified_diff(
-                            before_sec.get("bootlog", []),
+                            before_data.get("bootlog", []),
                             bootlog,
                             fromfile="before_bootlog",
                             tofile="after_bootlog",
@@ -1449,8 +1505,11 @@ def cmd_pi_check(args):
                     "warmup_digest": w_val,
                 }
             )
-            ref_ledger = ref_sec.get("ledger_digest") or before_sec.get("ledger_digest")
-            ref_warmup = ref_sec.get("warmup_digest") or before_sec.get("warmup_digest")
+            ref_ledger = ref_sec.get("ledger_digest")
+            ref_warmup = ref_sec.get("warmup_digest")
+            if not args.before and before_data:
+                ref_ledger = ref_ledger or before_data.get("ledger_digest")
+                ref_warmup = ref_warmup or before_data.get("warmup_digest")
             ok11 = l_res.returncode == 0 and w_res.returncode == 0 and l_val is not None and w_val is not None
             if ref_ledger is not None:
                 ok11 = ok11 and (l_val == ref_ledger)
@@ -1465,30 +1524,6 @@ def cmd_pi_check(args):
                 )
             )
             overall_ok = overall_ok and ok11
-
-            if args.before:
-                # Write BEFORE snapshot to a git-ignored file (never touches
-                # reference.json).  docs/stages/ is in .gitignore.
-                before_data = {
-                    "stage": args.stage,
-                    "tuning_hash": t_hash,
-                    "digest": d_val,
-                    "disabled_effects": dis_val,
-                    "ledger_digest": l_val,
-                    "warmup_digest": w_val,
-                    "labels": labels_val,
-                    "module_order": importtime_order,
-                    "sys_modules_order": sys_modules_order,
-                    "bootlog": bootlog,
-                }
-                before_path = (
-                    ROOT_DIR / "docs" / "stages" / f".before_{mode}.json"
-                )
-                before_path.parent.mkdir(parents=True, exist_ok=True)
-                before_path.write_text(
-                    json.dumps(before_data, indent=2) + "\n", encoding="utf-8"
-                )
-                print(f"BEFORE snapshot written to {before_path}")
 
             if args.timing:
                 ok5, out5, thr5, fail5 = _run_timing_check(work, refs)
@@ -1512,12 +1547,24 @@ def cmd_pi_check(args):
                 thresholds_used.append(thr5)
                 overall_ok = overall_ok and ok5
 
+    if args.before:
+        result_values.setdefault("tuning_hash", t_hash)
+        if not args.live and args.soak is None:
+            result_values.update(
+                {
+                    "module_order": importtime_order,
+                    "sys_modules_order": sys_modules_order,
+                    "bootlog": bootlog,
+                }
+            )
+
     heading = "## Pi results (sandbox)" if sandbox else "## Pi results"
     if args.before:
         heading += " — BEFORE"
     md_lines = [
         heading,
         "",
+        f"- **Stage:** `{args.stage}`",
         f"- **Timestamp:** {time.strftime('%Y-%m-%d %H:%M:%S')}",
         f"- **Mode:** {mode}",
         f"- **`tuning.py` hash:** `{t_hash}`",
@@ -1540,13 +1587,7 @@ def cmd_pi_check(args):
         md_lines.append("```")
         md_lines.append(out_str)
         md_lines.append("```")
-    _save_pi_result(
-        args.stage,
-        mode,
-        overall_ok,
-        result_values,
-    )
-    out_file = _append_stage_results(args.stage, "\n".join(md_lines))
+
     if overall_ok:
         final_status = "PASS"
     elif any(ok is None for _name, ok in results) and all(
@@ -1555,6 +1596,41 @@ def cmd_pi_check(args):
         final_status = "INCONCLUSIVE"
     else:
         final_status = "FAIL"
+
+    section_md = "\n".join(md_lines)
+    if args.before:
+        try:
+            _json_path, markdown_path = _save_before_result(
+                args.stage, mode, result_values, section_md
+            )
+        except ValueError as exc:
+            print(exc)
+            return 1
+        print(f"BEFORE results saved to {markdown_path} ({final_status})")
+        return 0 if overall_ok else 1
+
+    if before_md_path.exists():
+        before_id = (before_data or {}).get("before_id", "legacy")
+        marker = (
+            f"<!-- pi-check-before-folded:{mode}:{args.stage}:{before_id} -->"
+        )
+        stage_path = ROOT_DIR / "docs" / "stages" / f"{args.stage}.md"
+        stage_contents = (
+            stage_path.read_text(encoding="utf-8") if stage_path.exists() else ""
+        )
+        if marker not in stage_contents:
+            before_markdown = before_md_path.read_text(encoding="utf-8").strip()
+            if not before_markdown:
+                print(f"ERROR: BEFORE Markdown sidecar {before_md_path} is empty")
+                return 1
+            section_md = (
+                f"{marker}\n{before_markdown}\n\n{section_md.rstrip()}"
+            )
+
+    _save_pi_result(args.stage, mode, overall_ok, result_values)
+    out_file = _append_stage_results(args.stage, section_md)
+    if before_md_path.exists():
+        before_md_path.unlink()
     print(f"Appended results to {out_file} ({final_status})")
     return 0 if overall_ok else 1
 
