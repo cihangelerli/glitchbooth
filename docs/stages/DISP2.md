@@ -2,7 +2,7 @@
 
 This is the **single tracked record of the DISP2 round**. It lives in `docs/stages/DISP2.md` and travels with the code. The original rejected-P1 source `DISP2-P1.md` is retained. All readable results belong in this file; only temporary machine-readable JSON comparison snapshots may exist outside it. The Pi probe script in section 2.9 lives only in `/tmp`.
 
-Status: **P1 NOT ACCEPTED; P1R APPROVED; BEFORE checks PASS.** The owner reported stale knob pixels and worse-looking text on the dedicated Pi screen. The rejected P1 results have been copied from `DISP2-P1.md` below with their original timestamps; that source file is retained. The owner approved P1R on 13 Dec 2026. Pi and sandbox BEFORE results are recorded below. P1R display code is not yet written. Q-9 is resolved at 5%.
+Status: **P1 NOT ACCEPTED; P1R APPROVED; BEFORE checks PASS; Mac P1R checks PASS.** The owner reported stale knob pixels and worse-looking text on the dedicated Pi screen. The rejected P1 results have been copied from `DISP2-P1.md` below with their original timestamps; that source file is retained. The owner approved P1R on 13 Dec 2026. Pi and sandbox BEFORE results and Mac P1R sandbox AFTER results are recorded below. Pi P1R AFTER checks and dedicated-screen acceptance are pending. Q-9 is resolved at 5%.
 Phase 0 measured: 13 Dec 2026. Drafted: 11 Dec 2026 by the planning chat acting as the author session.
 
 ## Baton: who writes what (AGENTS.md rule 14)
@@ -12,8 +12,8 @@ Phase 0 measured: 13 Dec 2026. Drafted: 11 Dec 2026 by the planning chat acting 
 | 1 Stage brief | author (agent) | written |
 | 2 Proposal | author (agent) | phase 0 recorded; old P1 rejected; P1R approved |
 | 3 Owner commands | author (agent) | P1R command sequence ready for owner execution |
-| 4 Report | author (agent) | phase 0, rejected P1, and tool-fix results recorded |
-| 5 Sandbox results (MacBook) | tool (`tools/baseline.py pi-check DISP2 --sandbox`) | phase 0 and rejected P1; P1R AFTER not run |
+| 4 Report | author (agent) | phase 0, rejected P1, tool fix, and Mac P1R implementation recorded |
+| 5 Sandbox results (MacBook) | tool (`tools/baseline.py pi-check DISP2 --sandbox`) | phase 0, rejected P1, and P1R AFTER |
 | 6 Pi results | tool or owner-provided Pi output, appended under timestamped headings | phase 0, rejected P1 and owner-supplied P1R BEFORE |
 | 7 Review | reviewer session (appends only) | empty |
 | 8 Acceptance | draft by author, acceptance by the owner | draft at the end |
@@ -31,11 +31,11 @@ Round: optimize the dedicated Pi display without stale pixels or a visual change
   P1: implemented, measured and explicitly NOT ACCEPTED due to display defects.
   P1R: proposed corrected dirty-region drawing plus a before-recording tool fix.
 Goal (one sentence): show that each changing display region is cleared and redrawn correctly, preserve the existing screen appearance, and achieve at least a 5% paired improvement in max-knob FPS without a D27 regression.
-Files changed for this approved work: tools/baseline.py (BEFORE recording only), .gitignore (ignore JSON snapshots), local docs/PLAN.md section 12.10 (owner-approved correction), pygame_display.py (P1R, still pending), and this stage file. The JSON comparison snapshots are temporary and are not staged.
+Files changed for this approved work: tools/baseline.py (BEFORE recording only), .gitignore (ignore JSON snapshots), local docs/PLAN.md section 12.10 (owner-approved correction), pygame_display.py (P1R, implemented locally), and this stage file. The JSON comparison snapshots are temporary and are not staged.
 Files it must not touch: server.py, state.py, tuning.py, core/*, any other tool, baseline references, website/UI wording, unit files or files outside this stage.
 Names read from server: the 38 manifest entries must not change (tools/proof.py facade before and after).
 Decisions already made: preserve rejected P1 history; use accepted dev for BEFORE; retain whole-screen pygame.display.flip; do not lower gallery rate or use partial display updates.
-Open decisions: none. P1R is approved and the Pi/Mac BEFORE checks have passed; implementation may proceed on `stage/DISP2`.
+Open decisions: none. P1R is approved; the implementation and Mac checks pass locally. The owner can publish it for Pi AFTER checks on `stage/DISP2`.
 Tests and pass rule: T1, T2, T4 (unchanged), T11, proof.py facade and focused static checks; Pi T6 (3-run paired median) plus the dedicated-screen manual checklist in 2.11.3. No reference updates.
 Stop rule: do not change another file, tune a value, or proceed past an unresolved question without owner approval.
 Approval phrase for this amended proposal: APPROVED DISP2 P1R.
@@ -1009,8 +1009,8 @@ Expected: only `docs/stages/DISP2.md` is committed. The owner makes the final ac
 
 **P1R BEFORE results and recording correction**
 
-- Owner approval: `APPROVED DISP2 P1R`, 13 Dec 2026. Display code has not yet
-  been changed.
+- Owner approval: `APPROVED DISP2 P1R`, 13 Dec 2026. At the time these BEFORE
+  results were collected, the display implementation was unchanged.
 - Pi static T1/T2/T4/T11 passed at 16:47:39. Pi T6 passed at 17:07:26 and
   17:19:21; both met D27. Mac sandbox T1/T2/T4/T11 passed at 17:20:15.
 - Pi max-FPS medians are 9.17 and 8.27, a 0.90 FPS spread (9.8% of the
@@ -1024,26 +1024,67 @@ Expected: only `docs/stages/DISP2.md` is committed. The owner makes the final ac
   this file with their original timestamps. The available Mac sandbox snapshot
   values are summarized here; its full 17:20:15 console output was not
   retained.
-- The pending `tools/baseline.py` change appends BEFORE and AFTER Markdown
+- The published `tools/baseline.py` change appends BEFORE and AFTER Markdown
   directly to this stage file; only the ignored JSON comparison snapshot is
   temporary. No `.before_*.md` result file is part of the flow.
 - A throwaway `tmp-test` check of the pending recorder change passed: static
   BEFORE, live BEFORE and AFTER each appended once to one stage file; the JSON
   snapshot accumulated both BEFORE values; no Markdown sidecar was created.
 - The Mac `py_compile` check for `tools/baseline.py` passed with bytecode
-  redirected outside the repository. No display implementation was changed.
+  redirected outside the repository. The display fix and its verification
+  results are recorded below.
 - The Mac snapshot at 17:20:15 records tuning hash
   `275a7e187eeade13`, digest `d84ed20a07e6e5b9f6b05560`, ledger
   `0c768d564d82eac4623d2586`, and warm-up
   `52085fa024a839a02323b545`. The full raw console block for that timestamp
   is not present in the stage record; these exact values came from the
   saved JSON snapshot.
-- P1R is viable to continue for the screen-correctness fix. A single Pi
-  AFTER T6 set and the dedicated-screen checklist remain; no extra BEFORE run
-  or 15-minute soak is required. No reference is changed.
+- P1R is implemented locally. Mac T1/T2/T4/T11, the display proofs, and the
+  sandbox AFTER pass. Pi static checks, one AFTER T6 set, and the
+  dedicated-screen checklist remain; no extra BEFORE run or 15-minute soak is
+  required. No reference is changed.
+
+**P1R implementation report**
+
+- Base commit: `47f1e4e8751275b166296414839556c4fc45bdbe`; tuning hash:
+  `275a7e187eeade13`.
+- `pygame_display.py`: SHA-256
+  `40b4002df7d4ebf7ba24b3d997ae2425a2ad983ad23a24b5d89a3c64f905476c`,
+  1138 lines. The stage file is not self-hashed; its line count is recorded
+  below: 2255 lines.
+- In plain language, the display now clears knob rows before repainting them,
+  keeps a reusable rotated screen surface, and updates only the changed
+  portrait regions plus the moving ticker. It preserves the existing
+  coordinates, font rendering, colors, and whole-screen flip.
+- Rotation mapping was checked on synthetic Pygame surfaces; incremental
+  preallocated region copies matched a fresh `pygame.transform.rotate(-90)`
+  exactly. Mac commands run: `python -m py_compile pygame_display.py`;
+  `tools/proof.py facade`, `undefined pygame_display.py`,
+  `imports-exist pygame_display.py`, `layering pygame_display.py`, `cycles`,
+  `loggers`, `side-effects`; and `tools/baseline.py pi-check DISP2 --sandbox`.
+  They passed; the baseline output is in section 5.
+- `black --check pygame_display.py` reports that it would reformat the file;
+  the HEAD version also fails, and Black's diff shows only the existing
+  startup-assert and notice-position formatting. No unrelated reformat was
+  made; the new lines follow the file's Black formatting.
+- Mac sandbox T1/T2/T4/T11 results are in section 5 (timestamp
+  `2026-12-13 18:15:33`); no digest or reference was changed.
+- No Pi result is claimed. The Pi display, camera, printer, Pi performance,
+  and dedicated-screen visual checklist remain untested here. No other code
+  file was changed; startup and thread behavior are unchanged.
+- Read-only worktree before this report was appended: branch `stage/DISP2`, with
+  `docs/stages/DISP2.md` modified in both the index and worktree and
+  `pygame_display.py` modified in the worktree. `git diff --stat` showed
+  `docs/stages/DISP2.md | 40 +++++++++++` and
+  `pygame_display.py | 169 +++++++++++++++++++++++++++++++++++----------------`.
+  The stage file must be staged again with the display file; section 3 has
+  the owner publish commands. The stage file is not SHA-256 hashed because
+  that would make its own report self-referential.
+- Out of scope: none. Pi-specific checks and acceptance belong to the owner;
+  no references, other plans, or files were changed for this implementation.
 
 ## 5. Sandbox results (MacBook)
-*(Tool-written by `tools/baseline.py pi-check DISP2 --sandbox`. No P1R AFTER results have been run yet.)*
+*(Tool-written by `tools/baseline.py pi-check DISP2 --sandbox`; P1R AFTER results are recorded below.)*
 
 ## 6. Pi results
 *(Tool-written or appended by the owner's commands on the Pi. Never edited by the author. Historical phase-0 and rejected-P1 results follow; no P1R AFTER results have been run yet.)*
@@ -2131,4 +2172,84 @@ idle fps: PASS; median=14.95, reference=14.95
 idle rss: PASS; median=320.06, reference=326.61
 idle temp: PASS; median=59.30, reference=58.20
 median readings: {'max': {'fps': 8.269437174226724, 'rss': 319.55, 'temp': 63.7}, 'idle': {'fps': 14.954648075210208, 'rss': 320.06, 'temp': 59.3}}
+```
+
+## Pi results (sandbox)
+
+- **Stage:** `DISP2`
+- **Timestamp:** 2026-12-13 18:06:59
+- **Mode:** sandbox
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T1 py_compile | PASS |
+| T2 import + startup | PASS |
+| T4 digest | PASS |
+| T11 ledger + warmup | PASS |
+
+### `py_compile (46 files)`
+```
+compiled 46 file(s)
+```
+### `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python -X importtime -c "..."`
+```
+GB_SYS_MODULES_ORDER=["config", "config.paths", "telemetry", "ops", "ops.logging_setup", "config.env", "config.settings", "tuning", "state", "core", "core.effects", "core.scale", "core.effects.ascii_matrix", "ops.notice", "ops.fsutil", "core.effects.crt", "core.noise", "core.effects.bitwise_databend", "core.effects.block_shuffle", "core.effects.chroma_bleed", "core.effects.chroma_shift", "core.effects.contour_ripple", "core.effects.data_mosh", "core.effects.fisheye", "core.effects.jpeg_crush", "core.effects.melt", "core.effects.moire_overlay", "core.effects.packet_corruption", "core.effects.pixellation", "core.palettes", "core.effects.posterize", "core.effects.scanline_ridge", "core.effects.signal_drift", "core.effects.slice_glitch", "core.effects.vertical_roll", "core.pipeline", "server"]
+disabled effects: []
+legacy -X importtime order (diagnostic only): config, config.paths, telemetry, ops, ops.logging_setup, config.env, config.settings, tuning, state, core, core.effects, core.scale, core.effects.ascii_matrix, ops.notice, ops.fsutil, core.effects.crt, core.noise, core.palettes, core.pipeline, server
+```
+### `tools/baseline.py digest`
+```
+frames 275 pixel digest d84ed20a07e6e5b9f6b05560
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+expected digest: d84ed20a07e6e5b9f6b05560
+```
+### `tools/baseline.py ledger (+ --warmup)`
+```
+ledger vectors 60 digest 0c768d564d82eac4623d2586
+wiring: 0:ascii_matrix|1:signal_drift+contour_ripple+fisheye+vertical_roll|2:posterize|3:scanline_ridge|4:pixel_damage+melt+data_mosh|5:chroma_shift+slice_glitch+packet_corruption+block_shuffle+chroma_bleed+bitwise_databend|w:vertical_roll=0.9-1,signal_drift=0-0.8,fisheye=0.7-1,contour_ripple=0.8-1,melt=0.35-1,data_mosh=0.2-1,packet_corruption=0.1-1,block_shuffle=0.7-1,bitwise_databend=0.9-1,chroma_bleed=0.5-1,chroma_shift=0.2-1
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+warmup frames 12 pixel digest 52085fa024a839a02323b545
+expected ledger: 0c768d564d82eac4623d2586 | expected warmup: 52085fa024a839a02323b545
+```
+
+## Pi results (sandbox)
+
+- **Stage:** `DISP2`
+- **Timestamp:** 2026-12-13 18:15:33
+- **Mode:** sandbox
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T1 py_compile | PASS |
+| T2 import + startup | PASS |
+| T4 digest | PASS |
+| T11 ledger + warmup | PASS |
+
+### `py_compile (46 files)`
+```
+compiled 46 file(s)
+```
+### `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python -X importtime -c "..."`
+```
+GB_SYS_MODULES_ORDER=["config", "config.paths", "telemetry", "ops", "ops.logging_setup", "config.env", "config.settings", "tuning", "state", "core", "core.effects", "core.scale", "core.effects.ascii_matrix", "ops.notice", "ops.fsutil", "core.effects.crt", "core.noise", "core.effects.bitwise_databend", "core.effects.block_shuffle", "core.effects.chroma_bleed", "core.effects.chroma_shift", "core.effects.contour_ripple", "core.effects.data_mosh", "core.effects.fisheye", "core.effects.jpeg_crush", "core.effects.melt", "core.effects.moire_overlay", "core.effects.packet_corruption", "core.effects.pixellation", "core.palettes", "core.effects.posterize", "core.effects.scanline_ridge", "core.effects.signal_drift", "core.effects.slice_glitch", "core.effects.vertical_roll", "core.pipeline", "server"]
+disabled effects: []
+legacy -X importtime order (diagnostic only): config, config.paths, telemetry, ops, ops.logging_setup, config.env, config.settings, tuning, state, core, core.effects, core.scale, core.effects.ascii_matrix, ops.notice, ops.fsutil, core.effects.crt, core.noise, core.palettes, core.pipeline, server
+```
+### `tools/baseline.py digest`
+```
+frames 275 pixel digest d84ed20a07e6e5b9f6b05560
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+expected digest: d84ed20a07e6e5b9f6b05560
+```
+### `tools/baseline.py ledger (+ --warmup)`
+```
+ledger vectors 60 digest 0c768d564d82eac4623d2586
+wiring: 0:ascii_matrix|1:signal_drift+contour_ripple+fisheye+vertical_roll|2:posterize|3:scanline_ridge|4:pixel_damage+melt+data_mosh|5:chroma_shift+slice_glitch+packet_corruption+block_shuffle+chroma_bleed+bitwise_databend|w:vertical_roll=0.9-1,signal_drift=0-0.8,fisheye=0.7-1,contour_ripple=0.8-1,melt=0.35-1,data_mosh=0.2-1,packet_corruption=0.1-1,block_shuffle=0.7-1,bitwise_databend=0.9-1,chroma_bleed=0.5-1,chroma_shift=0.2-1
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+warmup frames 12 pixel digest 52085fa024a839a02323b545
+expected ledger: 0c768d564d82eac4623d2586 | expected warmup: 52085fa024a839a02323b545
 ```
