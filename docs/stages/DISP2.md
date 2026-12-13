@@ -461,3 +461,56 @@ Expected: a `## Pi results: phase 0 probe` block with the probe output and your 
 
 ## 8. Acceptance
 *(Draft by the author after phase 2: the record row for `docs/BASELINE.md`, the plan sections made stale, suggested AGENTS.md changes. The acceptance itself is written by the owner.)*
+
+## Pi results: phase 0 probe, 2026-12-13 14:43:26 (appended by the owner on the Pi)
+
+```
+/tmp/disp2_probe.py:66: DeprecationWarning: pygame.image.tostring deprecated since 2.3.0
+  same = pygame.image.tostring(part, "RGB") == pygame.image.tostring(
+/tmp/disp2_probe.py:89: DeprecationWarning: pygame.image.tostring deprecated since 2.3.0
+  same = pygame.image.tostring(via_canvas, "RGB") == pygame.image.tostring(
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.13.5)
+--- what the program gets
+driver: KMSDRM
+requested: (768, 1365) flags -1073741823
+surface size: (1368, 768)  window size: (1368, 768)
+desktop sizes: [(1368, 768)]
+bits per pixel: 32  masks: (16711680, 65280, 255, 0)
+display info: 1368 x 768
+rotated canvas size: (1365, 768)
+--- correctness: rotating a part gives the same pixels as the same part of the whole
+video    rotated part equals the part of the whole rotation: True
+ticker   rotated part equals the part of the whole rotation: True
+text     rotated part equals the part of the whole rotation: True
+--- correctness: gallery items turned once and drawn straight on the screen
+gallery band, items inside                : straight on the screen equals the canvas route: True
+gallery band, items cut at the left edge  : straight on the screen equals the canvas route: True
+gallery band, items cut at the right edge : straight on the screen equals the canvas route: True
+--- timings (wall and thread CPU, milliseconds)
+today: fill + rotate all + blit + flip         wall mean  11.14 ms  p95  11.69  cpu mean  11.10 ms
+canvas fill                                    wall mean   0.44 ms  p95   0.44  cpu mean   0.44 ms
+rotate the whole canvas                        wall mean   5.34 ms  p95   5.35  cpu mean   5.34 ms
+blit the rotated canvas to the screen          wall mean   0.77 ms  p95   0.99  cpu mean   0.77 ms
+display.flip (whole screen)                    wall mean   3.96 ms  p95   4.04  cpu mean   2.85 ms
+rotate only the video part                     wall mean   0.81 ms  p95   0.82  cpu mean   0.81 ms
+blit + display.update only the video part      wall mean   4.36 ms  p95   4.38  cpu mean   3.15 ms
+rotate only the ticker part                    wall mean   0.29 ms  p95   0.29  cpu mean   0.29 ms
+blit + display.update only the ticker part     wall mean   4.37 ms  p95   4.39  cpu mean   3.45 ms
+rotate only the text part                      wall mean   0.03 ms  p95   0.03  cpu mean   0.03 ms
+blit + display.update only the text part       wall mean   3.06 ms  p95   3.08  cpu mean   1.56 ms
+gallery tick: drawn in canvas, band turned, whole flip wall mean   4.78 ms  p95   4.81  cpu mean   4.45 ms
+gallery tick: pre-turned items, whole flip     wall mean   4.45 ms  p95   4.48  cpu mean   3.74 ms
+gallery tick: pre-turned items, partial update wall mean   4.45 ms  p95   4.47  cpu mean   3.73 ms
+new-style tick: ticker only                    wall mean   4.61 ms  p95   4.64  cpu mean   4.08 ms
+new-style tick: ticker + video (a new camera picture) wall mean   6.08 ms  p95   6.14  cpu mean   6.09 ms
+--- visual test (look at the screen; each step stays about 3 seconds)
+step 1: whole screen RED
+step 2: a GREEN rectangle added with a partial update (red should remain around it)
+step 3: a BLUE rectangle added with a full flip (red, green and blue should all stay)
+done. Start the booth again:  sudo systemctl start glitchbooth.service
+```
+
+Visual test (owner): step 1 (red screen): <saw entire red screen>
+Visual test (owner): step 2 (green rectangle added by a partial update): <saw green rectangle added to entire red screen>
+Visual test (owner): step 3 (blue rectangle added by a full flip, did red and green stay?): <blue rectangle added by a full flip, red and green stayed>
+Note: <before the three steps with red, green and blue rectangles, whole screen parts were working as noise filled rectangles>
