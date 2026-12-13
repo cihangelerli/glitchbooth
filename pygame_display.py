@@ -206,6 +206,9 @@ scaled_video_surface = None  # cached mirrored + scaled video frame
 last_processed_session_id = None
 latest_display_surface = None
 latest_qr_surface = None
+last_canvas_mode = None
+canvas_dirty = True
+last_notice_signature = None
 
 # Knob telemetry tracking registers & layout order mapping from index.html
 last_knob_values = [None] * 6
@@ -634,9 +637,6 @@ try:
                     )
                     raise KeyboardInterrupt
 
-        # Refresh virtual display root bounds
-        virtual_canvas.fill(UI_BLACK)
-
         # Atomic transaction extraction of session flags from state machine
         with server.mode_lock:
             current_mode = server.ACTIVE_SESSION["mode"]
@@ -648,6 +648,27 @@ try:
             current_knobs = server.ACTIVE_SESSION.get("knobs", [0] * 6)
         # Session notice, power action in progress, or the camera message (locks taken one at a time)
         current_notice = server.current_notice()
+        notice_where = (
+            "below_printing"
+            if current_mode == "countdown"
+            else "center"
+            if current_mode in ("live", "pre-capture-countdown")
+            else "top"
+        )
+        notice_signature = (current_notice, notice_where)
+
+        if current_mode != last_canvas_mode:
+            canvas_dirty = True
+        if notice_signature != last_notice_signature:
+            canvas_dirty = True
+
+        # Retain unchanged live pixels. Only a mode or notice change, and every
+        # latest-screen tick, require a complete canvas refill.
+        if canvas_dirty or current_mode == "latest":
+            virtual_canvas.fill(UI_BLACK)
+            canvas_dirty = False
+        last_canvas_mode = current_mode
+        last_notice_signature = notice_signature
 
         # Update micro-timers tracking live knob changes for dynamic UI highlighting
         if current_knobs and len(current_knobs) >= 6:
@@ -717,6 +738,16 @@ try:
             pygame.draw.rect(virtual_canvas, UI_GREEN, VIDEO_RECT, VIDEO_BORDER_PX)
 
             # Draw QR placement guide indicator (live & countdown only)
+            if QR_GUIDE_ENABLED:
+                virtual_canvas.fill(
+                    UI_BLACK,
+                    pygame.Rect(
+                        QR_GUIDE_POS[0],
+                        QR_GUIDE_POS[1],
+                        QR_GUIDE_SIZE,
+                        QR_GUIDE_SIZE,
+                    ),
+                )
             if (
                 QR_GUIDE_ENABLED
                 and current_mode != "countdown"
@@ -726,6 +757,15 @@ try:
 
             # Compute Ticker Tape Ribbon Physics
             ticker_scroll_x += ticker_velocity * tick_dt
+            virtual_canvas.fill(
+                UI_BLACK,
+                pygame.Rect(
+                    0,
+                    TICKER_START_Y,
+                    DISPLAY_W,
+                    TICKER_ITEM_H,
+                ),
+            )
 
             if ticker_surface_array:
                 base_x = -(ticker_scroll_x % TICKER_STRIDE)

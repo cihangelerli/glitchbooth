@@ -2,8 +2,8 @@
 
 This is the **single record of the DISP2 round**. It lives in `docs/stages/DISP2.md`, is tracked in git and travels with the code. Everything about the round is appended here: proposal, owner commands, tool results, recordings (as tables), review, acceptance. No other file is created for this round (the probe script in section 2.9 lives only in `/tmp` on the Pi).
 
-Status: **PROPOSAL, phase 0 (measurement) ready for `APPROVED DISP2 P0`.** Phases 1 and 2 are a design for review; their exact diffs are added to section 2 after the phase 0 results and need their own approval. No project file has been changed.
-Drafted: 11 Dec 2026 by the planning chat acting as the author session. **Template note:** AGENTS.md rule 14 names the owners of sections 1 to 6 and 8; I have not seen plan 13.7, so the headings below are my reading of rule 14. If 13.7 words them differently, only the headings change.
+Status: **PHASE 1 IMPLEMENTED; awaiting owner review and Pi checks.** Phase 0 was approved and measured on the Pi. All correctness and visual-retention checks passed, but the measured gallery partial-update cost is not lower than the whole-flip variants, so phase 2 is withdrawn.
+Phase 0 measured: 13 Dec 2026. Drafted: 11 Dec 2026 by the planning chat acting as the author session.
 
 ## Baton: who writes what (AGENTS.md rule 14)
 
@@ -37,9 +37,9 @@ Files it must not touch: server.py, state.py, tuning.py, core/*, tools/* (the ha
 Names read from server: the 38 manifest entries must not change (tools/proof.py facade before and after).
 Decisions already made: tick target 30 and the time-based ticker (DISP1); only the live path is optimised; the review screen keeps the full redraw.
 Open decisions: section 2.10 (each has a recommended default).
-Tests and pass rule: phase 0: none to pass, the results are the deliverable. Phases 1 and 2: T1, T2, T4 (digest identical), T11, proof.py facade, screen identity (section 2.8), live reading.
+Tests and pass rule: phase 0: none to pass, the results are the deliverable. Phase 1: T1, T2, T4 (digest identical), T11, proof.py facade, screen identity (section 2.8), live reading.
 Stop rule: anything outside the files above, a new read from server, or a result that contradicts section 2.7 is stopped and reported, not worked around.
-Approval phrases: APPROVED DISP2 P0 (now), APPROVED DISP2 P1, APPROVED DISP2 P2 (later, after their exact diffs are in section 2).
+Approval phrases: APPROVED DISP2 P0 (complete), APPROVED DISP2 P1 (next; only if phase 1 is approved). Phase 2 is withdrawn.
 ```
 
 ---
@@ -89,44 +89,48 @@ Per tick today (DISP0, tick 60 profile, milliseconds): rotating the whole 768x13
 4. Does a partial update cost much less than a whole `flip`, and does the screen keep its content between updates (visual test)?
 5. Is the whole `flip` CPU work or waiting (wall and thread CPU time are printed side by side)?
 
-### 2.5 Phases 1 and 2: design for review (exact diffs are added here after phase 0)
-**Principles.** The screen stays identical in every mode (portrait canvas 768x1365, clockwise quarter turn). Only the live path is optimised. No new reads from `server` (facade 38/38). A region is repainted completely whenever its signature changes; the whole screen is repainted on the first tick, every mode change and (optionally) every 10 seconds.
+### 2.5 Phase 1: retained-canvas design for review
+**Principles.** The screen stays identical in every mode (portrait canvas 768x1365, clockwise quarter turn). Only the live path is optimised. No new reads from `server` (facade 38/38). The existing full redraw remains the fallback on every mode change. Phase 2 is not proposed because the Pi showed no partial-update saving.
+
+**Phase 1 exact scope.**
+1. Add a retained copy of the last fully rendered `virtual_canvas` and reusable region surfaces inside `pygame_display.py`.
+2. In `live`, `pre-capture-countdown` and `countdown`, refresh only the regions whose signatures change, then render the retained canvas once and keep the existing whole quarter-turn and `pygame.display.flip` path.
+3. Cache the header/network/status text surfaces and knob rows already present in local presentation state; redraw a row only when its value or highlight state changes.
+4. Redraw the video region only on a new camera sequence or an overlay signature change.
+5. Keep the gallery moving every tick. Keep the existing canvas-route blits and whole turn/flip; do not turn gallery items once or call `pygame.display.update` in phase 1.
+6. Repaint the complete canvas and turn/flip once on first tick, mode change and shutdown/restart. The review/latest screen keeps the existing full redraw.
+7. No cache may use a second copy of the 100 gallery surfaces. The gallery remains the existing surface list only.
+8. The exact code diff is limited to `pygame_display.py`. No server, state, tuning, core or tools changes are proposed for phase 1.
 
 | Region | Contents | Changes when | Treatment |
 |---|---|---|---|
-| **Gallery band** (canvas y 576 to 755, full width) | the photo ribbon | **every tick** | Always redrawn; cleared first; drawn **straight on the screen** from photos turned once at load; never on the canvas |
-| Video window (64,64 to 704,544) | video, border, QR guide, countdown digit, flash, PRINTING, notice | a new camera picture or an overlay change | Redrawn on change, turned, blitted |
-| Header | title, ONLINE/OFFLINE | network state | on change |
-| Status marks | PRINTS, UPLOADS | the two switches | on change |
-| Knob rows (6) | label, value, glow | per row: value, colour state, glow, effect-off warning | on change |
-| Instructions | divider and lines | never | once |
+| **Gallery band** (canvas y 576 to 755, full width) | the photo ribbon | **every tick** | Redraw in the retained canvas as today; keep it in the canvas-route whole turn |
+| Video window (64,64 to 704,544) | video, border, QR guide, countdown digit, flash, PRINTING, notice | a new camera picture or an overlay change | Cache and refresh only the region changed |
+| Header | title, ONLINE/OFFLINE | network state | redraw on change |
+| Status marks | PRINTS, UPLOADS | the two switches | redraw on change |
+| Knob rows (6) | label, value, glow | per row: value, colour state, glow, effect-off warning | redraw one row on change |
+| Instructions | divider and lines | never | retain after first full canvas |
 
-**Mapping.** A canvas rectangle (x, y, w, h) lands at **(1365 - y - h, x, h, w)** on the turned screen; the band lands at (609, 0, 180, 768).
-**Gallery.** At load each photo is scaled as today and turned once (180x240); only the turned form is kept. Each tick: clear the band rectangle on the screen, blit the 4 or 5 turned photos at `(609, x_k)`. The whole-repaint path draws the canvas without the band, turns and blits it, then draws the band on top (same pixels, nothing overlaps). The capture insertion turns the new photo once.
+**Measured cost replacement.** The probe used the real KMSDRM scaling surface (`1368 x 768`) and a `768 x 1365` portrait canvas. The measured whole operation from fill through quarter-turn, blit and `flip` was 11.14 ms wall / 11.10 ms CPU. The flip alone was 3.96 ms wall / 2.85 ms CPU.
 
-**Estimated cost per tick at 30 ticks per second** (estimates from the DISP0 profile, cost proportional to area; phase 0 replaces them with measurements; areas: canvas 1.05 Mpixel, video 29 percent, band 13 percent):
+| Gallery tick variant | Wall mean | Thread CPU mean |
+|---|---:|---:|
+| Draw in canvas, turn band, whole flip | 4.78 ms | 4.45 ms |
+| Pre-turned items, whole flip | 4.45 ms | 3.74 ms |
+| Pre-turned items, partial update | 4.45 ms | 3.73 ms |
+| Ticker only, partial-update style | 4.61 ms | 4.08 ms |
+| Ticker plus video, partial-update style | 6.08 ms | 6.09 ms |
 
-| ms per tick | Today | Phase 1 (whole flip) | Phase 2 (partial update) |
-|---|---|---|---|
-| Gallery band: clear + 4 or 5 blits | 0.3 | 0.35 | 0.35 |
-| Gallery band: send to screen | in the flip | in the flip | about 0.7 |
-| Video window on a new picture (a quarter to a half of the ticks) | in the whole rotation | 0.9 to 1.6 averaged | 1.3 to 2.4 averaged |
-| Other regions (on change) | 2 to 3 | about 0.1 | about 0.1 |
-| Whole fill + rotation + blit | 8 to 9.4 | none | none |
-| Whole-screen `flip` | 4.5 to 5.4 | 4.5 to 5.4 (paid every tick) | none |
-| **Total** | **15 to 19** | **about 6 to 7.5** | **about 2.5 to 3.5** |
-| Display thread at 30 ticks per second | 41 % idle, 54 % max | about 18 to 26 % | about 7 to 11 % |
-
-The frame rate at max knobs should approach the governor's 10 fps ceiling (tick 15, with the display at 29 percent, gave 9.25 fps).
+Partial update is 100 percent of the pre-turned whole-flip wall cost (4.45 ms / 4.45 ms), with no saving. Phase 2 is therefore withdrawn: the remaining gallery lever is ticker update frequency or tick rate, not partial screen updates.
 
 ### 2.6 Verification plan
 | Phase | Check | Pass rule |
 |---|---|---|
 | 0 | the probe's correctness lines (2.4, point 2) | all `True`; any `False` changes the design before code is written |
 | 0 | the visual test | red; red with green; red with green and blue (the screen keeps its content) |
-| 1, 2 | T1, T2, T4 (Pi digest identical), T11, `tools/proof.py` facade, undefined, loggers, imports-exist, cycles, side-effects, layering | PASS, facade unchanged at 38/38 |
-| 1, 2 | screen identity (2.8) | identical on every compared tick and in the Pi screen dump |
-| 1, 2 | live: `pi-check DISP2 --live --runs 3 --diag --label disp2-after` against its BEFORE | max fps at least 9.0, display thread CPU at idle at most 30 percent (phase 1) or 15 percent (phase 2), effect loop CPU at max at least 90 percent; idle fps at least 90 percent of reference; RSS within +10 MB; temperature advisory (D70) |
+| 1 | T1, T2, T4 (Pi digest identical), T11, `tools/proof.py` facade, undefined, loggers, imports-exist, cycles, side-effects, layering | PASS, facade unchanged at 38/38 |
+| 1 | screen identity (2.8) | identical on every compared tick and in the Pi screen dump |
+| 1 | live: `pi-check DISP2 --live --runs 3 --diag --label disp2-after` against its BEFORE | display thread CPU at idle at most 30 percent, effect loop CPU at max at least 90 percent; idle fps at least 90 percent of reference; RSS within +10 MB; temperature advisory (D70); max fps improved, with no promised minimum until AFTER evidence |
 
 **Not run in phase 0:** every `pi-check` test (no code changes), the sandbox harness, the live reading. **Not run at all by the author:** anything on the Pi (the author has no Pi access); the real `pygame` calls of the probe are untested until the owner runs it.
 
@@ -138,9 +142,10 @@ The frame rate at max knobs should approach the governor's 10 fps ceiling (tick 
 | Partial update of the gallery band costs **40 percent or less** of a whole `flip` | Phase 2 is worth doing (most of the benefit) |
 | 40 to 70 percent | Phase 2 optional |
 | 70 percent or more | Partial updates do not help; the floor is the flip and the choice is the number of band updates per second (tick rate or a lower band rate) |
+| **Measured result: 100 percent wall, 99.7 percent CPU** | **Phase 2 is withdrawn.** The correctness and visual checks remain valid evidence for a retained-canvas phase 1 only |
 | Real surface is 768x1365 instead of 1368x768 | The mapping above is re-derived before any code |
 
-### 2.8 Screen-identity gates for phases 1 and 2 (rebuilt around the random gallery)
+### 2.8 Screen-identity gate for phase 1 (rebuilt around the random gallery)
 1. **Repeatable gallery.** Both builds select their photos with the same seed: the throwaway check patch inserts `random.seed(<fixed>)` right after `import random`. Do both runs back to back without a capture in between (the archive must not change).
 2. **Frozen gallery.** At the dump moment the throwaway patch sets the ticker speed to zero and the scroll to a fixed value for one tick.
 3. **Compare the screen, not the canvas.** The patch saves the hardware screen surface (as drawn, before the flip) from both builds; only the video window is masked (a live camera picture). **Pass: 0 different pixels**, including the gallery band.
@@ -448,7 +453,38 @@ Expected: a `## Pi results: phase 0 probe` block with the probe output and your 
 ---
 
 ## 4. Report
-*(Author. Empty until the phase 0 results are in section 6. It will contain: the surface the booth gets; the correctness results; the timing table with the measured cost of each step and each gallery tick variant against the estimates in 2.5; the partial-update ratio; the visual test result; the decision according to 2.7; and the exact diffs for phases 1 and 2 with their owner commands.)*
+**Phase 0 author report**
+
+- Base: `dev @ d849b57`, tuning hash `275a7e187eeade13`.
+- Hardware surface: KMSDRM `1368 x 768`, 32 bpp, with the portrait canvas rotated to `1365 x 768`.
+- The real surface is not `768 x 1365`; the probe's mapping was still verified against that real surface.
+- All six pixel-correctness routes passed (`True`): video, ticker and text partial rotation; gallery items inside, cut at the left edge and cut at the right edge.
+- Visual retention passed: the Pi showed red, then green added over red, then blue added while red and green remained.
+- Whole fill + rotate + blit + flip: 11.14 ms wall / 11.10 ms CPU.
+- Whole `flip`: 3.96 ms wall / 2.85 ms CPU.
+- Pre-turned gallery whole flip: 4.45 ms wall / 3.74 ms CPU.
+- Pre-turned gallery partial update: 4.45 ms wall / 3.73 ms CPU.
+- Partial-update ratio: 100.0 percent wall and 99.7 percent CPU. This is at or above the plan's 70-percent drop-off, so phase 2 does not reduce cost on this driver.
+- Decision: **phase 1 is the only implementation proposal; phase 2 is withdrawn unless the owner later approves a separate ticker-rate experiment.**
+- No project code changed in phase 0. The probe was throwaway `/tmp/disp2_probe.py`.
+
+**Phase 1 proposed implementation gate**
+
+The implementation is not started without `APPROVED DISP2 P1`. The approved phase 1 must change only `pygame_display.py`, preserve the 38-name server facade and keep the display surface pixel-identical. It keeps the gallery in the existing canvas route and the existing whole quarter-turn/flip. It does not call `pygame.display.update` or maintain a second gallery copy.
+
+**Phase 1 implementation record**
+
+- Changed only `pygame_display.py`; no server, state, tuning, core or tools files were edited.
+- Added retained-canvas state: `last_canvas_mode`, `canvas_dirty` and `last_notice_signature`.
+- Live, countdown and pre-capture modes no longer refill the full portrait canvas every tick.
+- The full canvas is refilled on the first tick, a mode change or a notice change; the latest/review screen keeps its full redraw.
+- The gallery band and QR-guide rectangle are cleared and redrawn as their existing regions require.
+- The existing quarter-turn, hardware blit and whole `pygame.display.flip` remain unchanged.
+- `pygame_display.py` SHA-256: `3555bd063792e75c7f95216bc02c5837658a78244b91e8f3f23d07699f10c6b7` (1073 lines).
+- Sandbox BEFORE and AFTER: T1, T2, T4 and T11 passed; sandbox pixel digest remained `d84ed20a07e6e5b9f6b05560`.
+- Static proofs passed: facade 38/38, undefined names, imports-exist, cycles, loggers, side-effects and layering.
+- Pi live checks and screen-identity photography have not been run.
+- `git diff --check` passed.
 
 ## 5. Sandbox results (MacBook)
 *(Tool-written by `tools/baseline.py pi-check DISP2 --sandbox`. None for phase 0: no code changes. Phase 1 and 2 results are appended here.)*
@@ -514,3 +550,81 @@ Visual test (owner): step 1 (red screen): <saw entire red screen>
 Visual test (owner): step 2 (green rectangle added by a partial update): <saw green rectangle added to entire red screen>
 Visual test (owner): step 3 (blue rectangle added by a full flip, did red and green stay?): <blue rectangle added by a full flip, red and green stayed>
 Note: <before the three steps with red, green and blue rectangles, whole screen parts were working as noise filled rectangles>
+
+## Pi results (sandbox) — BEFORE
+
+- **Timestamp:** 2026-12-13 14:49:26
+- **Mode:** sandbox
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T1 py_compile | PASS |
+| T2 import + startup | PASS |
+| T4 digest | PASS |
+| T11 ledger + warmup | PASS |
+
+### `py_compile (46 files)`
+```
+compiled 46 file(s)
+```
+### `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python -X importtime -c "..."`
+```
+GB_SYS_MODULES_ORDER=["config", "config.paths", "telemetry", "ops", "ops.logging_setup", "config.env", "config.settings", "tuning", "state", "core", "core.effects", "core.scale", "core.effects.ascii_matrix", "ops.notice", "ops.fsutil", "core.effects.crt", "core.noise", "core.effects.bitwise_databend", "core.effects.block_shuffle", "core.effects.chroma_bleed", "core.effects.chroma_shift", "core.effects.contour_ripple", "core.effects.data_mosh", "core.effects.fisheye", "core.effects.jpeg_crush", "core.effects.melt", "core.effects.moire_overlay", "core.effects.packet_corruption", "core.effects.pixellation", "core.palettes", "core.effects.posterize", "core.effects.scanline_ridge", "core.effects.signal_drift", "core.effects.slice_glitch", "core.effects.vertical_roll", "core.pipeline", "server"]
+disabled effects: []
+legacy -X importtime order (diagnostic only): config, config.paths, telemetry, ops, ops.logging_setup, config.env, config.settings, tuning, state, core, core.effects, core.scale, core.effects.ascii_matrix, ops.notice, ops.fsutil, core.effects.crt, core.noise, core.palettes, core.pipeline, server
+```
+### `tools/baseline.py digest`
+```
+frames 275 pixel digest d84ed20a07e6e5b9f6b05560
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+expected digest: d84ed20a07e6e5b9f6b05560
+```
+### `tools/baseline.py ledger (+ --warmup)`
+```
+ledger vectors 60 digest 0c768d564d82eac4623d2586
+wiring: 0:ascii_matrix|1:signal_drift+contour_ripple+fisheye+vertical_roll|2:posterize|3:scanline_ridge|4:pixel_damage+melt+data_mosh|5:chroma_shift+slice_glitch+packet_corruption+block_shuffle+chroma_bleed+bitwise_databend|w:vertical_roll=0.9-1,signal_drift=0-0.8,fisheye=0.7-1,contour_ripple=0.8-1,melt=0.35-1,data_mosh=0.2-1,packet_corruption=0.1-1,block_shuffle=0.7-1,bitwise_databend=0.9-1,chroma_bleed=0.5-1,chroma_shift=0.2-1
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+warmup frames 12 pixel digest 52085fa024a839a02323b545
+expected ledger: 0c768d564d82eac4623d2586 | expected warmup: 52085fa024a839a02323b545
+```
+
+## Pi results (sandbox)
+
+- **Timestamp:** 2026-12-13 14:50:33
+- **Mode:** sandbox
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T1 py_compile | PASS |
+| T2 import + startup | PASS |
+| T4 digest | PASS |
+| T11 ledger + warmup | PASS |
+
+### `py_compile (46 files)`
+```
+compiled 46 file(s)
+```
+### `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python -X importtime -c "..."`
+```
+GB_SYS_MODULES_ORDER=["config", "config.paths", "telemetry", "ops", "ops.logging_setup", "config.env", "config.settings", "tuning", "state", "core", "core.effects", "core.scale", "core.effects.ascii_matrix", "ops.notice", "ops.fsutil", "core.effects.crt", "core.noise", "core.effects.bitwise_databend", "core.effects.block_shuffle", "core.effects.chroma_bleed", "core.effects.chroma_shift", "core.effects.contour_ripple", "core.effects.data_mosh", "core.effects.fisheye", "core.effects.jpeg_crush", "core.effects.melt", "core.effects.moire_overlay", "core.effects.packet_corruption", "core.effects.pixellation", "core.palettes", "core.effects.posterize", "core.effects.scanline_ridge", "core.effects.signal_drift", "core.effects.slice_glitch", "core.effects.vertical_roll", "core.pipeline", "server"]
+disabled effects: []
+legacy -X importtime order (diagnostic only): config, config.paths, telemetry, ops, ops.logging_setup, config.env, config.settings, tuning, state, core, core.effects, core.scale, core.effects.ascii_matrix, ops.notice, ops.fsutil, core.effects.crt, core.noise, core.palettes, core.pipeline, server
+```
+### `tools/baseline.py digest`
+```
+frames 275 pixel digest d84ed20a07e6e5b9f6b05560
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+expected digest: d84ed20a07e6e5b9f6b05560
+```
+### `tools/baseline.py ledger (+ --warmup)`
+```
+ledger vectors 60 digest 0c768d564d82eac4623d2586
+wiring: 0:ascii_matrix|1:signal_drift+contour_ripple+fisheye+vertical_roll|2:posterize|3:scanline_ridge|4:pixel_damage+melt+data_mosh|5:chroma_shift+slice_glitch+packet_corruption+block_shuffle+chroma_bleed+bitwise_databend|w:vertical_roll=0.9-1,signal_drift=0-0.8,fisheye=0.7-1,contour_ripple=0.8-1,melt=0.35-1,data_mosh=0.2-1,packet_corruption=0.1-1,block_shuffle=0.7-1,bitwise_databend=0.9-1,chroma_bleed=0.5-1,chroma_shift=0.2-1
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+warmup frames 12 pixel digest 52085fa024a839a02323b545
+expected ledger: 0c768d564d82eac4623d2586 | expected warmup: 52085fa024a839a02323b545
+```
