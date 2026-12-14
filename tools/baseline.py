@@ -513,14 +513,11 @@ def _load_stage_before(stage_id, mode):
 
 def _before_paths(mode):
     stage_dir = ROOT_DIR / "docs" / "stages"
-    return (
-        stage_dir / f".before_{mode}.json",
-        stage_dir / f".before_{mode}.md",
-    )
+    return stage_dir / f".before_{mode}.json"
 
 
 def _read_before_snapshot(stage_id, mode):
-    json_path, _md_path = _before_paths(mode)
+    json_path = _before_paths(mode)
     if not json_path.exists():
         return None
     try:
@@ -539,15 +536,8 @@ def _read_before_snapshot(stage_id, mode):
 
 
 def _save_before_result(stage_id, mode, values, section_md):
-    json_path, md_path = _before_paths(mode)
+    json_path = _before_paths(mode)
     before_data = _read_before_snapshot(stage_id, mode)
-    if md_path.exists() and before_data is None:
-        raise ValueError(
-            f"ERROR: {md_path.name} exists without its matching "
-            f"{json_path.name}; preserve or remove the orphaned sidecar first."
-        )
-    if before_data is not None and not md_path.exists():
-        before_data = None
 
     merged = dict(before_data or {})
     merged.update(values)
@@ -563,16 +553,8 @@ def _save_before_result(stage_id, mode, values, section_md):
     )
     json_path.parent.mkdir(parents=True, exist_ok=True)
     json_path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
-
-    if md_path.exists():
-        previous_md = md_path.read_text(encoding="utf-8")
-        md_path.write_text(
-            previous_md.rstrip() + "\n\n" + section_md.rstrip() + "\n",
-            encoding="utf-8",
-        )
-    else:
-        md_path.write_text(section_md.rstrip() + "\n", encoding="utf-8")
-    return json_path, md_path
+    stage_path = _append_stage_results(stage_id, section_md)
+    return json_path, stage_path
 
 
 def _save_pi_result(stage_id, mode, passed, values):
@@ -1334,6 +1316,37 @@ def _positive_int(value):
     return number
 
 
+def _compare_module_order(before, after, new_modules):
+    """Pass when `after` is `before` plus exactly the declared new modules.
+
+    With no declared modules the two lists must be identical.
+    """
+    expected = set(new_modules)
+    added = set(after) - set(before)
+    kept = [name for name in after if name not in expected]
+    if kept == before and added == expected:
+        if expected:
+            return True, "new modules, as declared: " + ", ".join(sorted(expected))
+        return True, None
+    diff = list(
+        difflib.unified_diff(
+            before,
+            after,
+            fromfile="before_modules",
+            tofile="after_modules",
+            lineterm="",
+        )
+    )
+    note = "module_order diff:\n" + "\n".join(diff[:30])
+    if expected - added:
+        note += "\ndeclared but not added: " + ", ".join(sorted(expected - added))
+    return False, note
+
+
+def _module_list(value):
+    return [name.strip() for name in value.split(",") if name.strip()]
+
+
 def cmd_pi_check(args):
     sandbox = args.sandbox
     mode = "sandbox" if sandbox else "pi"
@@ -1341,19 +1354,11 @@ def cmd_pi_check(args):
     t_hash = _tuning_hash()
     online_mode = args.live or (args.soak is not None)
     result_values = {}
-    before_json_path, before_md_path = _before_paths(mode)
 
     try:
         before_data = _read_before_snapshot(args.stage, mode)
     except ValueError as exc:
         print(exc)
-        return 1
-    if before_md_path.exists() and before_data is None:
-        print(
-            f"ERROR: {before_md_path.name} exists without its matching "
-            f"{before_json_path.name}; preserve or remove the orphaned "
-            "sidecar first."
-        )
         return 1
 
     if not sandbox and not online_mode:
@@ -1437,18 +1442,15 @@ def cmd_pi_check(args):
                         "NOTE: BEFORE snapshot has no sys_modules_order; "
                         "skipping module-order comparison (older snapshot)."
                     )
-                elif before_data["sys_modules_order"] != sys_modules_order:
-                    ok2 = False
-                    diff = list(
-                        difflib.unified_diff(
-                            before_data["sys_modules_order"],
-                            sys_modules_order,
-                            fromfile="before_modules",
-                            tofile="after_modules",
-                            lineterm="",
-                        )
+                else:
+                    order_ok, order_note = _compare_module_order(
+                        before_data["sys_modules_order"],
+                        sys_modules_order or [],
+                        args.new_modules,
                     )
-                    t2_notes.append("module_order diff:\n" + "\n".join(diff[:30]))
+                    ok2 = ok2 and order_ok
+                    if order_note:
+                        t2_notes.append(order_note)
                 if before_data.get("bootlog") != bootlog:
                     diff = list(
                         difflib.unified_diff(
@@ -1600,37 +1602,20 @@ def cmd_pi_check(args):
     section_md = "\n".join(md_lines)
     if args.before:
         try:
-            _json_path, markdown_path = _save_before_result(
+            snapshot_path, stage_path = _save_before_result(
                 args.stage, mode, result_values, section_md
             )
         except ValueError as exc:
             print(exc)
             return 1
-        print(f"BEFORE results saved to {markdown_path} ({final_status})")
+        print(
+            f"BEFORE results appended to {stage_path} ({final_status}); "
+            f"comparison snapshot saved to {snapshot_path.name}"
+        )
         return 0 if overall_ok else 1
-
-    if before_md_path.exists():
-        before_id = (before_data or {}).get("before_id", "legacy")
-        marker = (
-            f"<!-- pi-check-before-folded:{mode}:{args.stage}:{before_id} -->"
-        )
-        stage_path = ROOT_DIR / "docs" / "stages" / f"{args.stage}.md"
-        stage_contents = (
-            stage_path.read_text(encoding="utf-8") if stage_path.exists() else ""
-        )
-        if marker not in stage_contents:
-            before_markdown = before_md_path.read_text(encoding="utf-8").strip()
-            if not before_markdown:
-                print(f"ERROR: BEFORE Markdown sidecar {before_md_path} is empty")
-                return 1
-            section_md = (
-                f"{marker}\n{before_markdown}\n\n{section_md.rstrip()}"
-            )
 
     _save_pi_result(args.stage, mode, overall_ok, result_values)
     out_file = _append_stage_results(args.stage, section_md)
-    if before_md_path.exists():
-        before_md_path.unlink()
     print(f"Appended results to {out_file} ({final_status})")
     return 0 if overall_ok else 1
 
@@ -1697,6 +1682,12 @@ def main():
         type=_positive_int,
         default=1,
         help="Number of live measurement runs (default: 1)",
+    )
+    p_pi.add_argument(
+        "--new-modules",
+        type=_module_list,
+        default=[],
+        help="Comma-separated modules this stage adds (T2 accepts only these)",
     )
     p_pi.add_argument("--soak", type=float, default=None, help="Run T12 soak for N min")
     p_pi.add_argument("--sandbox", action="store_true", help="Sandbox mode (skip systemctl)")

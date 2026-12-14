@@ -10,7 +10,11 @@ captures_naked/
 captures_archive/
 naked_archive/
 docs/PLAN.md
-docs/BASELINE.md
+
+
+# Temporary machine snapshots; human-readable results go in docs/stages/<ID>.md
+docs/stages/.before_*.json
+docs/stages/.pi_result_*.json
 
 # Temporary baseline results; the canonical record is docs/stages/<ID>.md
 docs/stages/.before_*.json

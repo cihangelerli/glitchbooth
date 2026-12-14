@@ -195,6 +195,8 @@ ROW_HEIGHT = 42
 TICKER_START_Y = (
     VIDEO_RECT.bottom + CLEARANCE_MARGIN
 )  # safe structural clearance beneath the video window
+HEADER_RECT = pygame.Rect(0, 0, DISPLAY_W, VIDEO_RECT.top)
+TICKER_RECT = pygame.Rect(0, TICKER_START_Y, DISPLAY_W, TICKER_ITEM_H)
 
 # Pre-allocate steady workspace memory for our isolated frame snapshot copies
 local_frame_buffer = np.empty((OP_FRAME_H, OP_FRAME_W, 3), dtype=np.uint8, order="C")
@@ -206,9 +208,15 @@ scaled_video_surface = None  # cached mirrored + scaled video frame
 last_processed_session_id = None
 latest_display_surface = None
 latest_qr_surface = None
+last_canvas_mode = None
+canvas_dirty = True
+last_notice_signature = None
+last_video_signature = None
+last_header_signature = None
 
 # Knob telemetry tracking registers & layout order mapping from index.html
 last_knob_values = [None] * 6
+last_knob_signatures = [None] * 6
 knob_changed_times = [0.0] * 6
 # Row order stays fixed; names follow the primary effect attached to each knob.
 KNOB_ROW_ORDER = [0, 1, 3, 4, 2, 5]
@@ -286,6 +294,24 @@ logger.info(
 
 hardware_screen = pygame.display.set_mode((DISPLAY_W, DISPLAY_H), flags)
 virtual_canvas = pygame.Surface((DISPLAY_W, DISPLAY_H))
+rotated_canvas = pygame.Surface((DISPLAY_H, DISPLAY_W))
+
+
+def _copy_rotated_region(source_rect):
+    x, y, width, height = source_rect
+    source_pixels = pygame.surfarray.pixels3d(virtual_canvas)
+    rotated_pixels = None
+    try:
+        rotated_pixels = pygame.surfarray.pixels3d(rotated_canvas)
+        rotated_x = DISPLAY_H - y - height
+        rotated_pixels[rotated_x : rotated_x + height, x : x + width] = source_pixels[
+            x : x + width, y : y + height
+        ].transpose(1, 0, 2)[::-1, :, :]
+    finally:
+        if rotated_pixels is not None:
+            del rotated_pixels
+        del source_pixels
+
 
 logger.info("[DISPLAY INIT] Fullscreen hardware surface created")
 
@@ -634,9 +660,6 @@ try:
                     )
                     raise KeyboardInterrupt
 
-        # Refresh virtual display root bounds
-        virtual_canvas.fill(UI_BLACK)
-
         # Atomic transaction extraction of session flags from state machine
         with server.mode_lock:
             current_mode = server.ACTIVE_SESSION["mode"]
@@ -648,6 +671,28 @@ try:
             current_knobs = server.ACTIVE_SESSION.get("knobs", [0] * 6)
         # Session notice, power action in progress, or the camera message (locks taken one at a time)
         current_notice = server.current_notice()
+        notice_where = (
+            "below_printing"
+            if current_mode == "countdown"
+            else "center"
+            if current_mode in ("live", "pre-capture-countdown")
+            else "top"
+        )
+        notice_signature = (current_notice, notice_where)
+
+        if current_mode != last_canvas_mode:
+            canvas_dirty = True
+        if notice_signature != last_notice_signature:
+            canvas_dirty = True
+
+        # Retain unchanged live pixels. Only a mode or notice change, and every
+        # latest-screen tick, require a complete canvas refill.
+        full_canvas_redraw = canvas_dirty or current_mode == "latest"
+        if full_canvas_redraw:
+            virtual_canvas.fill(UI_BLACK)
+            canvas_dirty = False
+        last_canvas_mode = current_mode
+        last_notice_signature = notice_signature
 
         # Update micro-timers tracking live knob changes for dynamic UI highlighting
         if current_knobs and len(current_knobs) >= 6:
@@ -701,6 +746,33 @@ try:
                 # No new backend frame (or backend holds the lock): reuse last verified frame
                 raw_video_surface = last_valid_surface
 
+            qr_guide_visible = (
+                QR_GUIDE_ENABLED
+                and current_mode != "countdown"
+                and server.UPLOAD_SWITCH_ON.is_set()
+            )
+            countdown_delta = time.monotonic() - countdown_start_time
+            flash_visible = (
+                current_mode == "countdown" and countdown_delta < server.FLASH_DURATION
+            )
+            video_signature = (
+                last_seq,
+                current_mode,
+                countdown_val,
+                current_print_state,
+                flash_visible,
+                notice_signature,
+                qr_guide_visible,
+            )
+            video_region_changed = (
+                full_canvas_redraw
+                or new_frame
+                or scaled_video_surface is None
+                or video_signature != last_video_signature
+            )
+            last_video_signature = video_signature
+            virtual_canvas.fill(UI_BLACK, VIDEO_RECT)
+
             if raw_video_surface is not None:
                 if new_frame or scaled_video_surface is None:
                     mirrored_video_surface = pygame.transform.flip(
@@ -717,6 +789,18 @@ try:
             pygame.draw.rect(virtual_canvas, UI_GREEN, VIDEO_RECT, VIDEO_BORDER_PX)
 
             # Draw QR placement guide indicator (live & countdown only)
+            """
+            if QR_GUIDE_ENABLED:
+                virtual_canvas.fill(
+                    UI_BLACK,
+                    pygame.Rect(
+                        QR_GUIDE_POS[0],
+                        QR_GUIDE_POS[1],
+                        QR_GUIDE_SIZE,
+                        QR_GUIDE_SIZE,
+                    ),
+                )
+            """
             if (
                 QR_GUIDE_ENABLED
                 and current_mode != "countdown"
@@ -726,6 +810,7 @@ try:
 
             # Compute Ticker Tape Ribbon Physics
             ticker_scroll_x += ticker_velocity * tick_dt
+            virtual_canvas.fill(UI_BLACK, TICKER_RECT)
 
             if ticker_surface_array:
                 base_x = -(ticker_scroll_x % TICKER_STRIDE)
@@ -739,6 +824,8 @@ try:
                     virtual_canvas.blit(surf_to_draw, (int(x_offset), TICKER_START_Y))
                     x_offset += TICKER_STRIDE
                     idx += 1
+            if not full_canvas_redraw:
+                _copy_rotated_region(TICKER_RECT)
 
             # Blit pre-capture countdown in configured corner over live feed
             if (
@@ -752,8 +839,7 @@ try:
 
             # Blit post-capture: FLASH then "PRINTING" overlay over frozen feed
             elif current_mode == "countdown":
-                c_delta = time.monotonic() - countdown_start_time
-                if c_delta < server.FLASH_DURATION:
+                if countdown_delta < server.FLASH_DURATION:
                     virtual_canvas.fill(server.FLASH_COLOUR, VIDEO_RECT)
                 elif current_print_state != "off":
                     virtual_canvas.blit(PRINTING_SURF, PRINTING_RECT)
@@ -766,24 +852,39 @@ try:
                     "below_printing" if current_mode == "countdown" else "center",
                 )
 
-            # Draw Header Title above the video stream
-            header_surf = ui_text(UI_HEADER, UI_GREEN)
-            virtual_canvas.blit(header_surf, (PADDING_LEFT, HEADER_ROW1_Y))
+            if not full_canvas_redraw and video_region_changed:
+                _copy_rotated_region(VIDEO_RECT)
 
-            # ONLINE / OFFLINE mark, opposite corner of the header (nothing until the
-            # first check)
-            if server.NETWORK_CHECKED.is_set():
-                net_online = server.NETWORK_ONLINE.is_set()
-                virtual_canvas.blit(NET_SURFS[net_online], NET_POS[net_online])
-
-            # PRINTS / UPLOADS marks: second status row, at the sides of the video
-            virtual_canvas.blit(
-                PRINT_MARK_SURFS[server.PRINT_SWITCH_ON.is_set()], PRINT_MARK_POS
-            )
+            network_checked = server.NETWORK_CHECKED.is_set()
+            net_online = server.NETWORK_ONLINE.is_set() if network_checked else None
+            print_on = server.PRINT_SWITCH_ON.is_set()
             upload_on = server.UPLOAD_SWITCH_ON.is_set()
-            virtual_canvas.blit(
-                UPLOAD_MARK_SURFS[upload_on], UPLOAD_MARK_POS[upload_on]
+            header_signature = (
+                network_checked,
+                net_online,
+                print_on,
+                upload_on,
             )
+            header_region_changed = (
+                full_canvas_redraw or header_signature != last_header_signature
+            )
+            last_header_signature = header_signature
+            if header_region_changed:
+                # Draw Header Title above the video stream
+                virtual_canvas.fill(UI_BLACK, HEADER_RECT)
+                header_surf = ui_text(UI_HEADER, UI_GREEN)
+                virtual_canvas.blit(header_surf, (PADDING_LEFT, HEADER_ROW1_Y))
+
+                if network_checked:
+                    virtual_canvas.blit(NET_SURFS[net_online], NET_POS[net_online])
+
+                virtual_canvas.blit(PRINT_MARK_SURFS[print_on], PRINT_MARK_POS)
+                virtual_canvas.blit(
+                    UPLOAD_MARK_SURFS[upload_on], UPLOAD_MARK_POS[upload_on]
+                )
+
+            if not full_canvas_redraw and header_region_changed:
+                _copy_rotated_region(HEADER_RECT)
 
             # Draw Telemetry Panel (Knobs matched directly with index.html layouts)
             panel_y = TICKER_START_Y + TICKER_ITEM_H + CLEARANCE_MARGIN
@@ -804,52 +905,58 @@ try:
                 ) < server.UI_KNOB_HIGHLIGHT_SECONDS
 
                 row_y = panel_y + (idx * CLEARANCE_MARGIN)
+                row_signature = (label, val, is_changing, _knob_failed[k_id])
+                if full_canvas_redraw or row_signature != last_knob_signatures[k_id]:
+                    row_rect = pygame.Rect(0, row_y, DISPLAY_W, CLEARANCE_MARGIN)
+                    virtual_canvas.fill(UI_BLACK, row_rect)
 
-                if is_changing:
-                    color = UI_HIGHLIGHT  # High-contrast highlight color (#d1ffc9)
-                    # Create a subtle glow offset to replicate text-shadow
-                    glow_surf = ui_text(f"> {label}", UI_GLOW_DIM)
-                    virtual_canvas.blit(
-                        glow_surf,
-                        (
-                            PADDING_LEFT + KNOB_GLOW_OFFSET[0],
-                            row_y + KNOB_GLOW_OFFSET[1],
-                        ),
-                    )
-                else:
-                    color = UI_GREEN  # Standard matrix terminal green
+                    if is_changing:
+                        color = UI_HIGHLIGHT
+                        glow_surf = ui_text(f"> {label}", UI_GLOW_DIM)
+                        virtual_canvas.blit(
+                            glow_surf,
+                            (
+                                PADDING_LEFT + KNOB_GLOW_OFFSET[0],
+                                row_y + KNOB_GLOW_OFFSET[1],
+                            ),
+                        )
+                    else:
+                        color = UI_GREEN
 
-                # Render label text
-                lbl_surf = ui_text(f"> {label}", color)
-                virtual_canvas.blit(lbl_surf, (PADDING_LEFT, row_y))
+                    lbl_surf = ui_text(f"> {label}", color)
+                    virtual_canvas.blit(lbl_surf, (PADDING_LEFT, row_y))
 
-                # Render value right-aligned (a warning instead, if the effect is switched off)
-                if _knob_failed[k_id]:
-                    val_surf = ui_text(UI_KNOB_ERROR, UI_ALERT)
-                else:
-                    val_surf = ui_text(str(val), color)
-                val_x = DISPLAY_W - PADDING_LEFT - val_surf.get_width()
-                virtual_canvas.blit(val_surf, (val_x, row_y))
+                    if _knob_failed[k_id]:
+                        val_surf = ui_text(UI_KNOB_ERROR, UI_ALERT)
+                    else:
+                        val_surf = ui_text(str(val), color)
+                    val_x = DISPLAY_W - PADDING_LEFT - val_surf.get_width()
+                    virtual_canvas.blit(val_surf, (val_x, row_y))
+
+                    last_knob_signatures[k_id] = row_signature
+                    if not full_canvas_redraw:
+                        _copy_rotated_region(row_rect)
 
             # Draw Kiosk System Instructions Panel
             panel_y += len(KNOB_ROWS) * CLEARANCE_MARGIN + LINE_PADDING
 
-            # One divider line, not two: it stays where the second one was, so the
-            # instructions below it do not move.
-            panel_y += LINE_PADDING
-            pygame.draw.line(
-                virtual_canvas,
-                UI_GREEN,
-                (PADDING_LEFT, panel_y),
-                (PADDING_LEFT + VIDEO_RENDER_W, panel_y),
-                1,
-            )
-            panel_y += LINE_PADDING
+            if full_canvas_redraw:
+                # One divider line, not two: it stays where the second one was,
+                # so the instructions below it do not move.
+                panel_y += LINE_PADDING
+                pygame.draw.line(
+                    virtual_canvas,
+                    UI_GREEN,
+                    (PADDING_LEFT, panel_y),
+                    (PADDING_LEFT + VIDEO_RENDER_W, panel_y),
+                    1,
+                )
+                panel_y += LINE_PADDING
 
-            for line in UI_INSTRUCTIONS:
-                inst_surf = ui_text(line, UI_GREEN)
-                virtual_canvas.blit(inst_surf, (PADDING_LEFT, panel_y))
-                panel_y += CLEARANCE_MARGIN
+                for line in UI_INSTRUCTIONS:
+                    inst_surf = ui_text(line, UI_GREEN)
+                    virtual_canvas.blit(inst_surf, (PADDING_LEFT, panel_y))
+                    panel_y += CLEARANCE_MARGIN
 
         # ----------------------------------------------------------------------
         # PROFILE 3: LATEST SCREEN DISPLAY (ZERO-SCAN SPLICE INSERTIONS)
@@ -982,8 +1089,9 @@ try:
             logger.info("[WATCHDOG] Web interface requested clean exit to terminal.")
             break
 
-        # Apply transformation matching hardware portrait presentation alignment configurations
-        rotated_canvas = pygame.transform.rotate(virtual_canvas, -90)
+        if full_canvas_redraw:
+            _copy_rotated_region(virtual_canvas.get_rect())
+
         hardware_screen.blit(rotated_canvas, (0, 0))
         pygame.display.flip()
         clock.tick(TARGET_FPS)

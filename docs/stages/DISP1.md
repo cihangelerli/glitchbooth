@@ -1,13 +1,35 @@
-# DISP1: display tick rate, time-based ticker, cached text (proposal)
+# DISP1: display tick rate, time-based ticker, cached text
 
-Status: **IMPLEMENTED on `stage/DISP1` (MacBook sandbox verified; waiting for Pi verification).**
+> One consolidated record per stage (plan v5, section 13). Rebuilt on 11 Dec 2026 from the stage file as it came back from the Pi (proposal, appendices, report and the Pi blocks). Nothing was removed: the proposal and report moved under part A with their headings lowered one level (numbered proposal sections are prefixed `Proposal`), the appendices moved to part D, and the Pi blocks to part B (`## Pi results` became `### Pi results`). **Added (marked as such):** section 0, report sections 4.1 to 4.8, the owner-supplied output in B and part E. The layout follows `ENV1.md` (parts 0, A, B, D, E); I have not seen plan 13.7.
+
+
+## 0. Record
+
+| | |
+|---|---|
+| **Status** | ACCEPTED and merged to `dev` on 10 Dec 2026 (owner's report). One pass rule is still OPEN: the screen-identity comparison output was not recorded (section E) |
+
+- **Change:** `pygame_display.py` only: `TARGET_FPS` 60 to 30, ticker by time (54 px/s), cached text (`ui_text`, 256 entries). Hash `d0eede399ea8c3f1` (1009 lines) to `45b73c234ac3954c` (1033 lines).
+- **Result:** max fps median **5.83 to 8.36 (+43.4 %)**, idle 14.90 to 14.95; display thread CPU 99.2 to 53.2 % at max and 86.5 to 40.5 % at idle; effect loop CPU at max 72.9 to 88.4 %; RSS 334.39 to 323.09 MB at max; digest, ledger and warm-up unchanged; facade 38/38 before and after.
+- **Ticker:** constant 54.0 px/s (old build 44 to 56 px/s depending on load).
+- **Live reference re-taken** (`ref --update DISP1 --include-live`, section 4.7); the timing reference is unchanged on purpose (D69).
+- **References:** Pi blocks in section B are cited by time stamp, for example `[B 14:57:47]`.
+- **Follow-up:** DISP2 (draw only what changed; the gallery band is the floor, see `DISP2.md`); the governor's 10 fps ceiling needs a second look after DISP2.
+
+---
+
+## A. Stage brief, proposal, report and sandbox record (MacBook)
+
+Original title of this file: DISP1: display tick rate, time-based ticker, cached text (proposal) (proposal)
+
+Earlier status line (superseded by section 0): **IMPLEMENTED on `stage/DISP1` (MacBook sandbox verified; waiting for Pi verification).**
 Drafted: 9 Dec 2026, in the planning chat, from `PERF-E6_results_analysis.md` and `DISP0_profile_analysis.md`.
 Lane: S (display module), but **not a split stage**: the merge-window rule applies (plan section 16). One committed file: `pygame_display.py`.
 Screen: **unchanged by design.** The only intended difference a visitor could notice is that the ticker moves at a constant speed (section 1.2).
 
 ---
 
-## Stage brief
+### Stage brief
 
 ```
 STAGE BRIEF DISP1   plan v2.4 + section 16   base: dev (after the ENV1/OPT1 decisions)
@@ -29,7 +51,7 @@ Stop rule: anything outside pygame_display.py, or a new read from server, is sto
 Phase 1 first: write the Proposal and wait for APPROVED DISP1.
 ```
 
-## Plain-language summary
+### Plain-language summary
 
 1. The screen is redrawn up to 60 times a second although the camera picture changes at most 15 times a second. That keeps one CPU core busy and slows the effects down to about 5.6 frames per second at max knobs.
 2. This stage makes three small changes in one file: redraw 30 times a second instead of 60, move the ticker by elapsed time instead of by tick count, and keep the rendered text between ticks instead of rendering it again every tick.
@@ -44,7 +66,7 @@ Phase 1 first: write the Proposal and wait for APPROVED DISP1.
 
 ---
 
-## 0. Preconditions, order, windows
+### Proposal 0. Preconditions, order, windows
 
 | #   | Precondition                                                                              | Why                                                                     |
 | --- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -57,9 +79,9 @@ You can do the sandbox part (steps 1 to 3 of section 3) any time. Every Pi step 
 
 ---
 
-## 1. Scope
+### Proposal 1. Scope
 
-### 1.1 The three changes (exact diff in Appendix A)
+#### 1.1 The three changes (exact diff in Appendix A)
 
 | ID  | Change                                                                                                                                                                                                                                            | Why it is safe                                                                                                                                           |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -67,18 +89,18 @@ You can do the sandbox part (steps 1 to 3 of section 3) any time. Every Pi step 
 | C2  | The ticker moves by time: `TICKER_SPEED` becomes 54.0 pixels per second and each tick adds `TICKER_SPEED x elapsed seconds` (the elapsed time is capped at 0.1 s per tick)                                                                        | At 60 ticks per second 54 pixels per second is exactly today's 0.9 pixel per tick. The cap stops a jump after a stall                                    |
 | C3  | Text that is rendered every tick today (header, six knob labels, six values, glow, eight instruction lines, and on the review screen the session line, the two status lines and the footer) is rendered once per text and colour and then re-used | The same `ui_font.render(text, True, colour)` call produces the surface; only the number of calls changes. Blitting a surface does not change it         |
 
-### 1.2 The one visible difference
+#### 1.2 The one visible difference
 
 Today the ticker speed is 0.9 pixel per tick, so it follows the tick rate that the booth actually reaches: about 56 pixels per second at idle (62 ticks per second) and about 47 at max knobs (52 ticks). After C2 it is 54 pixels per second always. If you want another speed, change the constant `TICKER_SPEED` (pixels per second).
 
-### 1.3 Not in scope
+#### 1.3 Not in scope
 
 - Redrawing only what changed, laying the screen out without the whole-canvas rotation, removing the full fill, partial screen updates: **DISP2**.
 - The "Impact" font (the booth falls back to a default font today; installing it would change the look).
 - Any change in `server.py`, `state.py`, `tuning.py`, effects, tools or the governor ceiling.
 - The real size of the surface the program gets under `SDL_VIDEO_KMSDRM_SCALING=1` (the program sets this; my earlier test did not). It is a DISP2 prerequisite and is measured there.
 
-### 1.4 Facts checked
+#### 1.4 Facts checked
 
 - The base file is the recorded one: `pygame_display.py` SHA-256 (first 16) `d0eede399ea8c3f1`, 1009 lines (the hash in `BASELINE.md`).
 - Expected after the change: `45b73c234ac3954c`, 1033 lines.
@@ -88,9 +110,9 @@ Today the ticker speed is 0.9 pixel per tick, so it follows the tick rate that t
 
 ---
 
-## 2. Verification plan
+### Proposal 2. Verification plan
 
-### 2.1 Sandbox (MacBook, agent, after approval)
+#### 2.1 Sandbox (MacBook, agent, after approval)
 
 | Check                                                                                        | Pass rule                                                                                                                                               |
 | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -103,7 +125,7 @@ Today the ticker speed is 0.9 pixel per tick, so it follows the tick rate that t
 
 Not run in the sandbox: the screen itself (no `kmsdrm` display, and pygame is not in the sandbox I used for drafting; the agent runs the Appendix D test with whatever Python the Mac venv has, using the stand-in font).
 
-### 2.2 Pi (owner, in a window)
+#### 2.2 Pi (owner, in a window)
 
 | Check                                                                                                    | Pass rule                                                                                                                                                                                                                                                                      |
 | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -115,7 +137,7 @@ Not run in the sandbox: the screen itself (no `kmsdrm` display, and pygame is no
 
 ---
 
-## 3. Procedure (Pi, in a window; every command is copy-paste)
+### Proposal 3. Procedure (Pi, in a window; every command is copy-paste)
 
 **For steps 3 and 5:** turn all six knobs fully to the same end (for example all fully left) and do not touch them during either capture, so that the knob values on the screen are identical in both.
 
@@ -193,7 +215,7 @@ Then the booth checklist (section 4). Paste the tool output and the compare line
 
 ---
 
-## 4. Booth checklist (tick)
+### Proposal 4. Booth checklist (tick)
 
 - [ ] Live screen looks like before: header, ONLINE mark, PRINTS and UPLOADS marks, six knob rows (labels left, values right), the line of instructions, the green video border, the QR guide square.
 - [ ] Turn one knob: its row lights up (the highlight and its shadow), the value changes at once, and after a moment the row returns to normal green. A knob whose effect is switched off still shows the warning text in red.
@@ -204,14 +226,14 @@ Then the booth checklist (section 4). Paste the tool output and the compare line
 
 ---
 
-## 5. Rollback
+### Proposal 5. Rollback
 
 - Before merge (Pi): `git switch dev`, restart the service.
 - After merge: MacBook `git revert --no-edit <stage commit>` (one commit, one file), push; Pi `git pull --ff-only`, restart.
 - Emergency: `git checkout pre-DISP1` (tag the agent creates at the start).
 - Live reference: if it was updated and you roll back, run `ref --update <ID> --include-live` again after the rollback's own passing run.
 
-## 6. Risks
+### Proposal 6. Risks
 
 | ID  | Risk                                                                                                                                      | Mitigation                                                                                                                                                                                                    |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -223,7 +245,7 @@ Then the booth checklist (section 4). Paste the tool output and the compare line
 | R-6 | The throwaway patch is left in `pygame_display.py`                                                                                        | The steps end with `git checkout` and `git status -sb`; the patch script refuses to patch twice                                                                                                               |
 | R-7 | Ticker speed differs from the one people are used to (today 47 to 56 px/s)                                                                | Constant 54 is the nominal value; the check log shows today's value for comparison                                                                                                                            |
 
-## 7. Open decisions (recommended defaults)
+### Proposal 7. Open decisions (recommended defaults)
 
 | ID  | Decision                                         | Default                                                                                                                                      |
 | --- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -232,14 +254,14 @@ Then the booth checklist (section 4). Paste the tool output and the compare line
 | D-3 | Re-take the live reference after the merge       | **Yes** (`ref --update DISP1 --include-live`), per plan section 16                                                                           |
 | D-4 | Keep the throwaway check scripts after the stage | **No**; they live in `/tmp`; DISP2 will need a variant of the canvas comparison, which can become a `tools/baseline.py` subcommand then      |
 
-## 8. Expected results (estimates; not measurements)
+### Proposal 8. Expected results (estimates; not measurements)
 
 - Max knobs: **about 7.9 to 8.3 fps** (PERF-E6 tick 30 measured 7.95; the text cache removes about 0.5 ms of CPU and about 0.4 ms of lock per tick).
 - Display thread CPU: about 40 percent at idle and 55 to 60 percent at max (tick 30 measured 42 and 58).
 - Effect loop CPU at max: about 87 percent (measured 86.8).
 - Idle fps unchanged (14.9); idle temperature about 4 to 5 C lower than at tick 60.
 
-## 9. What comes next (not part of this approval)
+### Proposal 9. What comes next (not part of this approval)
 
 1. **DISP2:** redraw only what changed (video when a new camera picture arrives, ticker on its own timer, text on change), lay the screen out directly for the landscape monitor (no whole-canvas rotation, no whole-canvas fill), and test partial screen updates. It targets the remaining 15 to 19 ms per tick, of which the rotation and the flip are about 70 percent. Prerequisite measurement: the real surface size under `SDL_VIDEO_KMSDRM_SCALING=1`.
 2. **Governor ceiling and cost weights:** once the display work is done the frame rate at max knobs will approach the 10 fps ceiling (all-knobs-max intensity is 1.0), while the effects need about 83 ms (12 fps). Reviewing the ceiling steps is a tuning decision for you, together with CostRecal2.
@@ -247,267 +269,12 @@ Then the booth checklist (section 4). Paste the tool output and the compare line
 
 ---
 
-## Appendix A. The exact change (unified diff against `pygame_display.py`, base hash `d0eede399ea8c3f1`)
-
-```diff
---- a/pygame_display.py
-+++ b/pygame_display.py
-@@ -76,7 +76,7 @@
- #   (server.NETWORK_ONLINE, server.NETWORK_CHECKED).
- # Only values this screen alone needs are set below.
- DISPLAY_W, DISPLAY_H = 768, 1365  # the portrait screen, in pixels
--TARGET_FPS = 60
-+TARGET_FPS = 30  # the video changes at most 15 times a second, so 30 ticks are enough
-
- # Video render frame target properties: the same size the server produces
- VIDEO_RENDER_W = server.FRAME_W
-@@ -154,7 +154,8 @@
-
- # Ticker tape of photos under the video, and the glitch sound loop
- TICKER_MAX_ITEMS = 100  # photos kept in the ticker (also the most picked at start)
--TICKER_SPEED = 0.9  # pixels per frame
-+TICKER_SPEED = 54.0  # pixels per second (was 0.9 pixels per tick at 60 ticks a second)
-+TICKER_MAX_STEP_SECONDS = 0.1  # after a stall the ticker moves at most this long a step
- AUDIO_DIR = "static/sounds"
- AUDIO_PATTERN = "glitch-*.wav"
- AUDIO_PAUSE_SECONDS = (0.5, 1.2)  # random pause between two sounds
-@@ -256,6 +257,24 @@
- except Exception:
-     ui_font = pygame.font.Font(None, UI_FONT_SIZE)
-
-+# Rendered text is kept between ticks: the same render call as before, made once per
-+# text and colour instead of every tick. When full the cache is emptied, so memory
-+# stays bounded.
-+_TEXT_CACHE = {}
-+_TEXT_CACHE_MAX = 256
-+
-+
-+def ui_text(text, colour):
-+    key = (text, colour)
-+    surf = _TEXT_CACHE.get(key)
-+    if surf is None:
-+        if len(_TEXT_CACHE) >= _TEXT_CACHE_MAX:
-+            _TEXT_CACHE.clear()
-+        surf = ui_font.render(text, True, colour)
-+        _TEXT_CACHE[key] = surf
-+    return surf
-+
-+
- flags = pygame.DOUBLEBUF | pygame.HWSURFACE | pygame.FULLSCREEN
-
- logger.info(
-@@ -535,6 +554,7 @@
-
- ticker_scroll_x = 0.0
- ticker_velocity = TICKER_SPEED
-+ticker_last_tick = time.monotonic()
-
- logger.info(
-     "[DISPLAY INIT] System pre-cached. Ribbon tape references: %d",
-@@ -583,7 +603,7 @@
-
-
- # ==============================================================================
--# PRIMARY 60Hz PRESENTATION MAIN LOOP
-+# PRIMARY PRESENTATION MAIN LOOP (TARGET_FPS ticks per second)
- # ==============================================================================
- try:
-     server.DISPLAY_HEARTBEAT = (
-@@ -591,6 +611,10 @@
-     )  # from here on the health monitor watches this loop
-     while not server.SHUTDOWN_EVENT.is_set():
-         server.DISPLAY_HEARTBEAT = time.monotonic()
-+        # Time since the last tick: the ticker moves by time, not by tick count
-+        now_tick = time.monotonic()
-+        tick_dt = min(now_tick - ticker_last_tick, TICKER_MAX_STEP_SECONDS)
-+        ticker_last_tick = now_tick
-         # Handle structural Pygame inputs and physical terminal interrupts
-         for event in pygame.event.get():
-             if event.type == pygame.QUIT:
-@@ -701,7 +725,7 @@
-                 virtual_canvas.blit(qr_guide_surface, QR_GUIDE_POS)
-
-             # Compute Ticker Tape Ribbon Physics
--            ticker_scroll_x += ticker_velocity
-+            ticker_scroll_x += ticker_velocity * tick_dt
-
-             if ticker_surface_array:
-                 base_x = -(ticker_scroll_x % TICKER_STRIDE)
-@@ -743,7 +767,7 @@
-                 )
-
-             # Draw Header Title above the video stream
--            header_surf = ui_font.render(UI_HEADER, True, UI_GREEN)
-+            header_surf = ui_text(UI_HEADER, UI_GREEN)
-             virtual_canvas.blit(header_surf, (PADDING_LEFT, HEADER_ROW1_Y))
-
-             # ONLINE / OFFLINE mark, opposite corner of the header (nothing until the
-@@ -784,7 +808,7 @@
-                 if is_changing:
-                     color = UI_HIGHLIGHT  # High-contrast highlight color (#d1ffc9)
-                     # Create a subtle glow offset to replicate text-shadow
--                    glow_surf = ui_font.render(f"> {label}", True, UI_GLOW_DIM)
-+                    glow_surf = ui_text(f"> {label}", UI_GLOW_DIM)
-                     virtual_canvas.blit(
-                         glow_surf,
-                         (
-@@ -796,14 +820,14 @@
-                     color = UI_GREEN  # Standard matrix terminal green
-
-                 # Render label text
--                lbl_surf = ui_font.render(f"> {label}", True, color)
-+                lbl_surf = ui_text(f"> {label}", color)
-                 virtual_canvas.blit(lbl_surf, (PADDING_LEFT, row_y))
-
-                 # Render value right-aligned (a warning instead, if the effect is switched off)
-                 if _knob_failed[k_id]:
--                    val_surf = ui_font.render(UI_KNOB_ERROR, True, UI_ALERT)
-+                    val_surf = ui_text(UI_KNOB_ERROR, UI_ALERT)
-                 else:
--                    val_surf = ui_font.render(str(val), True, color)
-+                    val_surf = ui_text(str(val), color)
-                 val_x = DISPLAY_W - PADDING_LEFT - val_surf.get_width()
-                 virtual_canvas.blit(val_surf, (val_x, row_y))
-
-@@ -823,7 +847,7 @@
-             panel_y += LINE_PADDING
-
-             for line in UI_INSTRUCTIONS:
--                inst_surf = ui_font.render(line, True, UI_GREEN)
-+                inst_surf = ui_text(line, UI_GREEN)
-                 virtual_canvas.blit(inst_surf, (PADDING_LEFT, panel_y))
-                 panel_y += CLEARANCE_MARGIN
-
-@@ -915,9 +939,9 @@
-                     upload_status, UI_LATEST_UPLOAD_PENDING
-                 )
-
--                sys_surf = ui_font.render(sys_id_text, True, UI_GREEN)
--                status_surf = ui_font.render(status_text, True, UI_GREEN)
--                upload_surf = ui_font.render(upload_text, True, UI_GREEN)
-+                sys_surf = ui_text(sys_id_text, UI_GREEN)
-+                status_surf = ui_text(status_text, UI_GREEN)
-+                upload_surf = ui_text(upload_text, UI_GREEN)
-
-                 virtual_canvas.blit(sys_surf, (PADDING_LEFT, HEADER_ROW1_Y))
-                 virtual_canvas.blit(
-@@ -945,7 +969,7 @@
-                 if current_notice:
-                     draw_notice(virtual_canvas, current_notice, "top")
-                 # Render terminal footer copy below the scannable area
--                footer_surf = ui_font.render(UI_LATEST_FOOTER, True, UI_GREEN)
-+                footer_surf = ui_text(UI_LATEST_FOOTER, UI_GREEN)
-                 virtual_canvas.blit(
-                     footer_surf,
-                     (
-```
-
-## Appendix B. Throwaway screen-capture patch (`/tmp/disp1_check_patch.py`, never committed)
-
-Tested on both the old and the new file: anchors found exactly once, both patched files compile, a second run is refused. Undo: `git checkout -- pygame_display.py`.
-
-```python
-"""THROWAWAY check patch for pygame_display.py (DISP1). Never commit.
-Usage:  python3 /tmp/disp1_check_patch.py <label>        (label: old or new)
-What it adds: one dump of the portrait canvas (before the rotation) 8 seconds after the
-loop starts, to /tmp/disp1_canvas_<label>.png, and a log line every 5 seconds with the
-ticker speed in pixels per second.
-Undo:   git checkout -- pygame_display.py
-"""
-import sys
-
-path = "pygame_display.py"
-label = sys.argv[1]
-src = open(path, encoding="utf-8").read()
-if "[CHECK]" in src:
-    sys.exit("already patched: run  git checkout -- pygame_display.py  first")
-
-
-def once(text, anchor, name):
-    if text.count(anchor) != 1:
-        sys.exit(f"anchor for {name} found {text.count(anchor)} times (need 1): {anchor!r}")
-
-
-a1 = "    while not server.SHUTDOWN_EVENT.is_set():\n"
-once(src, a1, "loop start")
-pre = (
-    "    # THROWAWAY check (DISP1)\n"
-    "    _c_t0 = time.monotonic()\n"
-    "    _c_rep = _c_t0\n"
-    "    _c_x = ticker_scroll_x\n"
-    "    _c_dumped = False\n"
-)
-src = src.replace(a1, pre + a1)
-
-a2 = "        rotated_canvas = pygame.transform.rotate(virtual_canvas, -90)\n"
-once(src, a2, "rotation")
-chk = (
-    "        _c_now = time.monotonic()\n"
-    "        if not _c_dumped and _c_now - _c_t0 > 8.0:\n"
-    f"            pygame.image.save(virtual_canvas, '/tmp/disp1_canvas_{label}.png')\n"
-    "            _c_dumped = True\n"
-    f"            logger.info('[CHECK] canvas saved to /tmp/disp1_canvas_{label}.png')\n"
-    "        if _c_now - _c_rep >= 5.0:\n"
-    "            logger.info(\n"
-    "                '[CHECK] ticker speed %.1f px/s over %.1f s',\n"
-    "                (ticker_scroll_x - _c_x) / (_c_now - _c_rep),\n"
-    "                _c_now - _c_rep,\n"
-    "            )\n"
-    "            _c_rep = _c_now\n"
-    "            _c_x = ticker_scroll_x\n"
-)
-src = src.replace(a2, chk + a2)
-open(path, "w", encoding="utf-8").write(src)
-print(f"patched ({label}): canvas dump after 8 s, ticker speed every 5 s")
-```
-
-## Appendix C. Throwaway comparison (`/tmp/disp1_compare.py`, never committed)
-
-Tested with synthetic images: differences inside the video window or the ticker band are ignored, a single different pixel anywhere else is reported with exit code 1. The layout numbers are those of `pygame_display.py` (video window 64,64 to 704,544; ticker band from y = 544 + 32 = 576, height 180).
-
-```python
-"""THROWAWAY comparison (DISP1). Never commit.
-Usage:  .venv/bin/python /tmp/disp1_compare.py /tmp/disp1_canvas_old.png /tmp/disp1_canvas_new.png
-Compares the two portrait canvases everywhere except the video window and the ticker
-band, which move by nature. Layout numbers are those of pygame_display.py.
-"""
-import sys
-
-import numpy as np
-from PIL import Image
-
-VIDEO = (64, 64, 704, 544)  # left, top, right, bottom of the video window
-TICKER = (0, 576, 768, 756)  # full width band under the video (576 = 544 + 32; height 180)
-
-a = np.asarray(Image.open(sys.argv[1]).convert("RGB")).astype(int)
-b = np.asarray(Image.open(sys.argv[2]).convert("RGB")).astype(int)
-if a.shape != b.shape:
-    sys.exit(f"DIFFERENT SIZE: {a.shape} against {b.shape}")
-h, w = a.shape[:2]
-keep = np.ones((h, w), dtype=bool)
-for left, top, right, bottom in (VIDEO, TICKER):
-    keep[top:bottom, left:right] = False
-diff = (a != b).any(axis=2) & keep
-count = int(diff.sum())
-print(f"image {w}x{h}, compared pixels {int(keep.sum())}, different pixels {count}")
-if count == 0:
-    print("IDENTICAL outside the video window and the ticker band")
-else:
-    ys, xs = np.nonzero(diff)
-    print(f"DIFFERENT: bounding box x {xs.min()}..{xs.max()}, y {ys.min()}..{ys.max()}")
-    sys.exit(1)
-```
-
-## Appendix D. Throwaway logic tests (the agent runs these in `/tmp`; results already seen in drafting)
-
-1. **Cache helper** with a stand-in font object: the same `(text, colour)` returns the same surface object; a different colour returns a different one; after 1,028 calls including a sweep of 1,024 knob values the cache held 4 entries (the sweep fills and empties it) and never exceeded 256.
-2. **Ticker step**: with the speed of 54 px/s and the elapsed-time step, 10 seconds move the ticker **540.00 pixels at 60, 30 and 15 ticks per second**; a 0.5 s stall at 30 ticks per second adds at most 5.4 pixels (total 543.6 in the 10 seconds).
 
 ---
 
-## Report (plan 13.3)
+### Report (plan 13.3)
 
-### 1. Summary & Hashes
+#### 1. Summary & Hashes
 
 Implemented **DISP1** (`C1`, `C2`, `C3`) on `stage/DISP1` (from `pre-DISP1`) with Section 7 defaults (`TARGET_FPS = 30`, `TICKER_SPEED = 54.0` px/s, `TICKER_MAX_STEP_SECONDS = 0.1` s, `_TEXT_CACHE_MAX = 256`). Only `pygame_display.py` was modified.
 
@@ -517,7 +284,7 @@ Implemented **DISP1** (`C1`, `C2`, `C3`) on `stage/DISP1` (from `pre-DISP1`) wit
 
 The after-hash and line count match Section 1.4 identically.
 
-### 2. MacBook Sandbox Verification Results
+#### 2. MacBook Sandbox Verification Results
 
 Environment: `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python`
 
@@ -532,13 +299,86 @@ Environment: `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python`
 | **Appendix D cache helper test** (AST-extracted `ui_text` with stand-in font)                        | **PASS**         | Same `(text, colour)` returns same surface object; different colour returns different surface; across 1,024 knob values `max_len=256`, `final_len=2` |
 | **Appendix D ticker arithmetic test** (`TICKER_SPEED = 54.0`, `TICKER_MAX_STEP_SECONDS = 0.1`)       | **PASS**         | 10 s moves `540.00 px` at 60, 30, and 15 ticks/s; 0.5 s stall step capped at `5.4 px` (total `543.60 px`)                                            |
 
-### 3. What could not be tested on the MacBook
+#### 3. What could not be tested on the MacBook
 
 - Raspberry Pi `kmsdrm` display rendering, `pi-check DISP1` (T4 against Pi reference), screen-identity canvas comparison (`/tmp/disp1_check_patch.py` + `/tmp/disp1_compare.py`), `[CHECK]` ticker speed measurement, live FPS/CPU reading (`pi-check DISP1 --live --runs 3 --diag --label disp1-after`), and the Section 4 booth checklist.
 
-### 4. Raspberry Pi verification results
+#### 4. Raspberry Pi verification results
 
-## Pi results — BEFORE
+##### 4.1 Static checks (references: `[B 14:07:07]` BEFORE on `dev`, `[B 14:29:59]` AFTER on `stage/DISP1`)
+
+| Check | BEFORE | AFTER | Values (identical before and after) |
+|---|---|---|---|
+| T1 `py_compile` (46 files) | PASS | PASS | |
+| T2 import and start-up | PASS | PASS | `disabled effects: []` |
+| **T4 Pi digest** | PASS | PASS | `26e04a98e011eb3979c89bfd` (275 frames) |
+| T11 ledger and warm-up | PASS | PASS | ledger `0c768d564d82eac4623d2586`, warm-up `ba3557c4f70739fcfbb01e30` |
+
+`tuning.py` hash `275a7e187eeade13` in every block.
+
+##### 4.2 Live readings (`--live --runs 3 --diag`; BEFORE `[B 14:26:55]`, AFTER `[B 14:57:47]`)
+
+| | BEFORE (`dev`, 60 ticks per second) | AFTER (`stage/DISP1`, 30 ticks per second) |
+|---|---|---|
+| Max fps, runs 1 / 2 / 3 | 5.85 / 5.83 / 5.75 | 8.36 / 8.14 / 8.37 |
+| **Max fps, median** | **5.83** | **8.36 (+43.4 %)** |
+| Idle fps, runs 1 / 2 / 3 | 14.90 / 14.90 / 14.89 | 14.95 / 14.95 / 14.95 |
+| Idle fps, median | 14.90 | 14.95 |
+| RSS max, runs 1 / 2 / 3 (MB) | 325.59 / 335.14 / 334.39 | 322.39 / 323.78 / 323.09 |
+| RSS max / idle, median (MB) | 334.39 / 330.75 | 323.09 / 326.61 |
+| Temperature max / idle, median (C) | 66.40 / 62.60 | 63.10 / 58.20 |
+| T6 | FAIL (temperature only; advisory, D70) | PASS |
+
+- The first AFTER live attempt `[B 14:37:42]` is not a measurement: the tool could not reach `localhost:5000/state` (connection refused, the service was not running). The repeat at 14:57:47 is the valid one.
+- Throttle flags and the ARM clock are in the `--diag` blocks of section B.
+
+##### 4.3 Per-thread CPU (`top -H`, by thread id: display = main thread, effect loop = the next one, camera = the third)
+
+| | Display, max (runs 1 / 2 / 3) | Display, idle | Effect loop, max | Camera, max |
+|---|---|---|---|---|
+| BEFORE | 99.0 / 99.6 / 99.2 % (median 99.2) | 91.8 / 82.4 / 86.5 % (median 86.5) | 72.9 / 72.5 / 73.1 % (median 72.9) | 3.0 to 3.4 % |
+| AFTER | 52.8 / 54.7 / 53.2 % (**median 53.2**) | 40.5 / 40.5 / 40.7 % (**median 40.5**) | 88.6 / 88.4 / 88.4 % (**median 88.4**) | 3.0 to 3.2 % |
+
+##### 4.4 The pass rules of the stage brief against the results
+
+| Rule | Result | Verdict |
+|---|---|---|
+| T1, T2, T4 (digest identical), T11 | all PASS, digest and ledger unchanged | PASS |
+| `tools/proof.py` facade 38/38 and the other six checks | PASS before and after (4.1 and the sandbox table above) | PASS |
+| Max fps at least 7.5 and at least 30 % above the same-session BEFORE | 8.36; +43.4 % | PASS |
+| Idle fps at least 90 % of the reference (14.9) | 14.95 | PASS |
+| RSS within +10 MB of the reference | 323.09 and 326.61 MB against 331.14 and 331.55 | PASS |
+| Display thread CPU at idle at most 55 %, at max at most 70 % | 40.5 % and 53.2 % | PASS |
+| Effect loop CPU at max at least 80 % | 88.4 % | PASS |
+| Ticker speed 54 +/- 3 px/s | 54.0 px/s (4.5) | PASS |
+| Screen identity: 0 different pixels outside the video window and the ticker | **comparison output not recorded** (4.6) | OPEN |
+| Booth checklist | owner reported "everything seems to be in order" on 10 Dec; the individual items were not recorded | reported by the owner |
+| Temperature | advisory (D70): 63.1 / 58.2 C against 66.4 / 62.6 C before | n/a |
+
+Against the estimates of Proposal 8: max fps 8.36 (estimate 7.9 to 8.3), display thread 53.2 % at max and 40.5 % at idle (estimate about 55 to 60 % and 40 %), effect loop 88.4 % (estimate about 87 %), idle temperature 4.4 C lower (estimate 4 to 5 C).
+
+##### 4.5 Ticker speed (`[CHECK]` lines of the throwaway patch, owner-supplied, section B)
+- **Old build** (11 lines, 14:27:40 to 14:28:30): 55.3, 53.9, 56.0, 56.1, 53.3, 49.2, 48.4, 47.6, 49.5, 47.1, 44.4 px/s: the speed followed the load and fell by about 20 % during the run.
+- **New build** (19 lines, 14:32:06 to 14:33:37): 54.1, 53.2, then 54.0 on all 17 following lines: constant, inside 54 +/- 3.
+
+##### 4.6 Screen identity (canvas comparison)
+The two canvases were saved (`[CHECK] canvas saved` for the old build at 14:27:43 and for the new build at 14:32:09, section B). **The output of `/tmp/disp1_compare.py` is not in the evidence I have**, so the pass rule "0 different pixels" is recorded as OPEN until the owner adds the line (section E). The comparison masks the video window and the ticker band; the gallery photos are chosen at random on every start, which is why the band is masked in this stage.
+
+##### 4.7 Reference update (owner-supplied output, section B)
+`ref --update DISP1 --include-live`, source: the latest passed `pi-check` result. Live values changed: `fps_max` 5.5 to 8.360403263609776; `fps_idle` 14.9 to 14.954634656085073; `rss_max_mb` 331.14 to 323.09; `rss_idle_mb` 331.55 to 326.61; `temp_max_c` 62.0 to 63.1; `temp_idle_c` 59.8 to 58.2. Unchanged: digest, disabled effects, labels, ledger digest, warm-up digest, tuning hash and the timing block (deliberately, D69). The resulting `reference.json` was supplied as `reference_1.json` and matches this diff.
+
+##### 4.8 Merge
+Merged to `dev` by the owner on 10 Dec 2026 (reported in the chat). The merge commit hash was not supplied.
+The `[CHECK]` lines the owner saw in a log afterwards came from the throwaway patch only; the owner removed it.
+
+
+---
+
+## B. Pi record (results appended by `pi-check` on the Pi)
+
+### Source: Pi, DISP1
+
+### Pi results — BEFORE
 
 - **Timestamp:** 2026-12-10 14:07:07
 - **Mode:** pi
@@ -577,7 +417,7 @@ warmup frames 12 pixel digest ba3557c4f70739fcfbb01e30
 expected ledger: 0c768d564d82eac4623d2586 | expected warmup: ba3557c4f70739fcfbb01e30
 ```
 
-## Pi results
+### Pi results
 
 - **Timestamp:** 2026-12-10 14:26:55
 - **Mode:** pi
@@ -975,7 +815,7 @@ idle temp: PASS; median=62.60, reference=59.80
 median readings: {'max': {'fps': 5.834907559091378, 'rss': 334.39, 'temp': 66.4}, 'idle': {'fps': 14.904130852727008, 'rss': 330.75, 'temp': 62.6}}
 ```
 
-## Pi results
+### Pi results
 
 - **Timestamp:** 2026-12-10 14:29:59
 - **Mode:** pi
@@ -1014,7 +854,7 @@ warmup frames 12 pixel digest ba3557c4f70739fcfbb01e30
 expected ledger: 0c768d564d82eac4623d2586 | expected warmup: ba3557c4f70739fcfbb01e30
 ```
 
-## Pi results
+### Pi results
 
 - **Timestamp:** 2026-12-10 14:37:42
 - **Mode:** pi
@@ -1032,7 +872,7 @@ expected ledger: 0c768d564d82eac4623d2586 | expected warmup: ba3557c4f70739fcfbb
 FAIL live: cannot reach http://localhost:5000/state (<urlopen error [Errno 111] Connection refused>)
 ```
 
-## Pi results
+### Pi results
 
 - **Timestamp:** 2026-12-10 14:57:47
 - **Mode:** pi
@@ -1429,3 +1269,332 @@ idle rss: PASS; median=326.61, reference=331.55
 idle temp: PASS; median=58.20, reference=59.80
 median readings: {'max': {'fps': 8.360403263609776, 'rss': 323.09, 'temp': 63.1}, 'idle': {'fps': 14.954634656085073, 'rss': 326.61, 'temp': 58.2}}
 ```
+
+### Owner-supplied Pi output (pasted in the chat on 10 Dec 2026; not written by `pi-check`)
+
+#### `[CHECK]` lines of the throwaway patch, old build (service stopped, foreground run)
+```
+2026-12-10 14:27:40.593 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 55.3 px/s over 5.0 s
+2026-12-10 14:27:43.763 INFO     [MainThread] glitchbooth.display: [CHECK] canvas saved to /tmp/disp1_canvas_old.png
+2026-12-10 14:27:45.598 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 53.9 px/s over 5.0 s
+2026-12-10 14:27:50.611 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 56.0 px/s over 5.0 s
+2026-12-10 14:27:55.621 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 56.1 px/s over 5.0 s
+2026-12-10 14:28:00.635 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 53.3 px/s over 5.0 s
+2026-12-10 14:28:05.645 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 49.2 px/s over 5.0 s
+2026-12-10 14:28:10.666 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 48.4 px/s over 5.0 s
+2026-12-10 14:28:15.672 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 47.6 px/s over 5.0 s
+2026-12-10 14:28:20.672 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 49.5 px/s over 5.0 s
+2026-12-10 14:28:25.678 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 47.1 px/s over 5.0 s
+2026-12-10 14:28:30.690 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 44.4 px/s over 5.0 s
+```
+
+#### `[CHECK]` lines of the throwaway patch, new build
+```
+2026-12-10 14:32:06.640 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.1 px/s over 5.0 s
+2026-12-10 14:32:09.775 INFO     [MainThread] glitchbooth.display: [CHECK] canvas saved to /tmp/disp1_canvas_new.png
+2026-12-10 14:32:11.645 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 53.2 px/s over 5.0 s
+2026-12-10 14:32:16.671 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:32:21.699 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:32:26.727 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:32:31.755 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:32:36.757 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:32:41.787 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:32:46.815 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:32:51.840 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:32:56.865 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:33:01.891 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:33:06.926 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:33:11.956 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:33:16.985 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:33:21.985 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:33:27.008 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:33:32.039 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+2026-12-10 14:33:37.073 INFO     [MainThread] glitchbooth.display: [CHECK] ticker speed 54.0 px/s over 5.0 s
+```
+
+#### `ref --update DISP1 --include-live` (result: `Updated 'pi' references in docs/baseline/reference.json`)
+```
+- live: {"fps_idle": 14.9, "fps_max": 5.5, "rss_idle_mb": 331.55, "rss_max_mb": 331.14, "temp_idle_c": 59.8, "temp_max_c": 62.0} -> {"fps_idle": 14.954634656085073, "fps_max": 8.360403263609776, "rss_idle_mb": 326.61, "rss_max_mb": 323.09, "temp_idle_c": 58.2, "temp_max_c": 63.1}
+Fields left unchanged: digest, disabled_effects, labels, ledger_digest, warmup_digest, tuning_hash, timing
+```
+(The other diff lines of the tool show identical old and new values and are not repeated.)
+
+
+---
+
+## D. Appendices
+
+### Appendix A. The exact change (unified diff against `pygame_display.py`, base hash `d0eede399ea8c3f1`)
+
+```diff
+--- a/pygame_display.py
++++ b/pygame_display.py
+@@ -76,7 +76,7 @@
+ #   (server.NETWORK_ONLINE, server.NETWORK_CHECKED).
+ # Only values this screen alone needs are set below.
+ DISPLAY_W, DISPLAY_H = 768, 1365  # the portrait screen, in pixels
+-TARGET_FPS = 60
++TARGET_FPS = 30  # the video changes at most 15 times a second, so 30 ticks are enough
+
+ # Video render frame target properties: the same size the server produces
+ VIDEO_RENDER_W = server.FRAME_W
+@@ -154,7 +154,8 @@
+
+ # Ticker tape of photos under the video, and the glitch sound loop
+ TICKER_MAX_ITEMS = 100  # photos kept in the ticker (also the most picked at start)
+-TICKER_SPEED = 0.9  # pixels per frame
++TICKER_SPEED = 54.0  # pixels per second (was 0.9 pixels per tick at 60 ticks a second)
++TICKER_MAX_STEP_SECONDS = 0.1  # after a stall the ticker moves at most this long a step
+ AUDIO_DIR = "static/sounds"
+ AUDIO_PATTERN = "glitch-*.wav"
+ AUDIO_PAUSE_SECONDS = (0.5, 1.2)  # random pause between two sounds
+@@ -256,6 +257,24 @@
+ except Exception:
+     ui_font = pygame.font.Font(None, UI_FONT_SIZE)
+
++# Rendered text is kept between ticks: the same render call as before, made once per
++# text and colour instead of every tick. When full the cache is emptied, so memory
++# stays bounded.
++_TEXT_CACHE = {}
++_TEXT_CACHE_MAX = 256
++
++
++def ui_text(text, colour):
++    key = (text, colour)
++    surf = _TEXT_CACHE.get(key)
++    if surf is None:
++        if len(_TEXT_CACHE) >= _TEXT_CACHE_MAX:
++            _TEXT_CACHE.clear()
++        surf = ui_font.render(text, True, colour)
++        _TEXT_CACHE[key] = surf
++    return surf
++
++
+ flags = pygame.DOUBLEBUF | pygame.HWSURFACE | pygame.FULLSCREEN
+
+ logger.info(
+@@ -535,6 +554,7 @@
+
+ ticker_scroll_x = 0.0
+ ticker_velocity = TICKER_SPEED
++ticker_last_tick = time.monotonic()
+
+ logger.info(
+     "[DISPLAY INIT] System pre-cached. Ribbon tape references: %d",
+@@ -583,7 +603,7 @@
+
+
+ # ==============================================================================
+-# PRIMARY 60Hz PRESENTATION MAIN LOOP
++# PRIMARY PRESENTATION MAIN LOOP (TARGET_FPS ticks per second)
+ # ==============================================================================
+ try:
+     server.DISPLAY_HEARTBEAT = (
+@@ -591,6 +611,10 @@
+     )  # from here on the health monitor watches this loop
+     while not server.SHUTDOWN_EVENT.is_set():
+         server.DISPLAY_HEARTBEAT = time.monotonic()
++        # Time since the last tick: the ticker moves by time, not by tick count
++        now_tick = time.monotonic()
++        tick_dt = min(now_tick - ticker_last_tick, TICKER_MAX_STEP_SECONDS)
++        ticker_last_tick = now_tick
+         # Handle structural Pygame inputs and physical terminal interrupts
+         for event in pygame.event.get():
+             if event.type == pygame.QUIT:
+@@ -701,7 +725,7 @@
+                 virtual_canvas.blit(qr_guide_surface, QR_GUIDE_POS)
+
+             # Compute Ticker Tape Ribbon Physics
+-            ticker_scroll_x += ticker_velocity
++            ticker_scroll_x += ticker_velocity * tick_dt
+
+             if ticker_surface_array:
+                 base_x = -(ticker_scroll_x % TICKER_STRIDE)
+@@ -743,7 +767,7 @@
+                 )
+
+             # Draw Header Title above the video stream
+-            header_surf = ui_font.render(UI_HEADER, True, UI_GREEN)
++            header_surf = ui_text(UI_HEADER, UI_GREEN)
+             virtual_canvas.blit(header_surf, (PADDING_LEFT, HEADER_ROW1_Y))
+
+             # ONLINE / OFFLINE mark, opposite corner of the header (nothing until the
+@@ -784,7 +808,7 @@
+                 if is_changing:
+                     color = UI_HIGHLIGHT  # High-contrast highlight color (#d1ffc9)
+                     # Create a subtle glow offset to replicate text-shadow
+-                    glow_surf = ui_font.render(f"> {label}", True, UI_GLOW_DIM)
++                    glow_surf = ui_text(f"> {label}", UI_GLOW_DIM)
+                     virtual_canvas.blit(
+                         glow_surf,
+                         (
+@@ -796,14 +820,14 @@
+                     color = UI_GREEN  # Standard matrix terminal green
+
+                 # Render label text
+-                lbl_surf = ui_font.render(f"> {label}", True, color)
++                lbl_surf = ui_text(f"> {label}", color)
+                 virtual_canvas.blit(lbl_surf, (PADDING_LEFT, row_y))
+
+                 # Render value right-aligned (a warning instead, if the effect is switched off)
+                 if _knob_failed[k_id]:
+-                    val_surf = ui_font.render(UI_KNOB_ERROR, True, UI_ALERT)
++                    val_surf = ui_text(UI_KNOB_ERROR, UI_ALERT)
+                 else:
+-                    val_surf = ui_font.render(str(val), True, color)
++                    val_surf = ui_text(str(val), color)
+                 val_x = DISPLAY_W - PADDING_LEFT - val_surf.get_width()
+                 virtual_canvas.blit(val_surf, (val_x, row_y))
+
+@@ -823,7 +847,7 @@
+             panel_y += LINE_PADDING
+
+             for line in UI_INSTRUCTIONS:
+-                inst_surf = ui_font.render(line, True, UI_GREEN)
++                inst_surf = ui_text(line, UI_GREEN)
+                 virtual_canvas.blit(inst_surf, (PADDING_LEFT, panel_y))
+                 panel_y += CLEARANCE_MARGIN
+
+@@ -915,9 +939,9 @@
+                     upload_status, UI_LATEST_UPLOAD_PENDING
+                 )
+
+-                sys_surf = ui_font.render(sys_id_text, True, UI_GREEN)
+-                status_surf = ui_font.render(status_text, True, UI_GREEN)
+-                upload_surf = ui_font.render(upload_text, True, UI_GREEN)
++                sys_surf = ui_text(sys_id_text, UI_GREEN)
++                status_surf = ui_text(status_text, UI_GREEN)
++                upload_surf = ui_text(upload_text, UI_GREEN)
+
+                 virtual_canvas.blit(sys_surf, (PADDING_LEFT, HEADER_ROW1_Y))
+                 virtual_canvas.blit(
+@@ -945,7 +969,7 @@
+                 if current_notice:
+                     draw_notice(virtual_canvas, current_notice, "top")
+                 # Render terminal footer copy below the scannable area
+-                footer_surf = ui_font.render(UI_LATEST_FOOTER, True, UI_GREEN)
++                footer_surf = ui_text(UI_LATEST_FOOTER, UI_GREEN)
+                 virtual_canvas.blit(
+                     footer_surf,
+                     (
+```
+
+### Appendix B. Throwaway screen-capture patch (`/tmp/disp1_check_patch.py`, never committed)
+
+Tested on both the old and the new file: anchors found exactly once, both patched files compile, a second run is refused. Undo: `git checkout -- pygame_display.py`.
+
+```python
+"""THROWAWAY check patch for pygame_display.py (DISP1). Never commit.
+Usage:  python3 /tmp/disp1_check_patch.py <label>        (label: old or new)
+What it adds: one dump of the portrait canvas (before the rotation) 8 seconds after the
+loop starts, to /tmp/disp1_canvas_<label>.png, and a log line every 5 seconds with the
+ticker speed in pixels per second.
+Undo:   git checkout -- pygame_display.py
+"""
+import sys
+
+path = "pygame_display.py"
+label = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+if "[CHECK]" in src:
+    sys.exit("already patched: run  git checkout -- pygame_display.py  first")
+
+
+def once(text, anchor, name):
+    if text.count(anchor) != 1:
+        sys.exit(f"anchor for {name} found {text.count(anchor)} times (need 1): {anchor!r}")
+
+
+a1 = "    while not server.SHUTDOWN_EVENT.is_set():\n"
+once(src, a1, "loop start")
+pre = (
+    "    # THROWAWAY check (DISP1)\n"
+    "    _c_t0 = time.monotonic()\n"
+    "    _c_rep = _c_t0\n"
+    "    _c_x = ticker_scroll_x\n"
+    "    _c_dumped = False\n"
+)
+src = src.replace(a1, pre + a1)
+
+a2 = "        rotated_canvas = pygame.transform.rotate(virtual_canvas, -90)\n"
+once(src, a2, "rotation")
+chk = (
+    "        _c_now = time.monotonic()\n"
+    "        if not _c_dumped and _c_now - _c_t0 > 8.0:\n"
+    f"            pygame.image.save(virtual_canvas, '/tmp/disp1_canvas_{label}.png')\n"
+    "            _c_dumped = True\n"
+    f"            logger.info('[CHECK] canvas saved to /tmp/disp1_canvas_{label}.png')\n"
+    "        if _c_now - _c_rep >= 5.0:\n"
+    "            logger.info(\n"
+    "                '[CHECK] ticker speed %.1f px/s over %.1f s',\n"
+    "                (ticker_scroll_x - _c_x) / (_c_now - _c_rep),\n"
+    "                _c_now - _c_rep,\n"
+    "            )\n"
+    "            _c_rep = _c_now\n"
+    "            _c_x = ticker_scroll_x\n"
+)
+src = src.replace(a2, chk + a2)
+open(path, "w", encoding="utf-8").write(src)
+print(f"patched ({label}): canvas dump after 8 s, ticker speed every 5 s")
+```
+
+### Appendix C. Throwaway comparison (`/tmp/disp1_compare.py`, never committed)
+
+Tested with synthetic images: differences inside the video window or the ticker band are ignored, a single different pixel anywhere else is reported with exit code 1. The layout numbers are those of `pygame_display.py` (video window 64,64 to 704,544; ticker band from y = 544 + 32 = 576, height 180).
+
+```python
+"""THROWAWAY comparison (DISP1). Never commit.
+Usage:  .venv/bin/python /tmp/disp1_compare.py /tmp/disp1_canvas_old.png /tmp/disp1_canvas_new.png
+Compares the two portrait canvases everywhere except the video window and the ticker
+band, which move by nature. Layout numbers are those of pygame_display.py.
+"""
+import sys
+
+import numpy as np
+from PIL import Image
+
+VIDEO = (64, 64, 704, 544)  # left, top, right, bottom of the video window
+TICKER = (0, 576, 768, 756)  # full width band under the video (576 = 544 + 32; height 180)
+
+a = np.asarray(Image.open(sys.argv[1]).convert("RGB")).astype(int)
+b = np.asarray(Image.open(sys.argv[2]).convert("RGB")).astype(int)
+if a.shape != b.shape:
+    sys.exit(f"DIFFERENT SIZE: {a.shape} against {b.shape}")
+h, w = a.shape[:2]
+keep = np.ones((h, w), dtype=bool)
+for left, top, right, bottom in (VIDEO, TICKER):
+    keep[top:bottom, left:right] = False
+diff = (a != b).any(axis=2) & keep
+count = int(diff.sum())
+print(f"image {w}x{h}, compared pixels {int(keep.sum())}, different pixels {count}")
+if count == 0:
+    print("IDENTICAL outside the video window and the ticker band")
+else:
+    ys, xs = np.nonzero(diff)
+    print(f"DIFFERENT: bounding box x {xs.min()}..{xs.max()}, y {ys.min()}..{ys.max()}")
+    sys.exit(1)
+```
+
+### Appendix D. Throwaway logic tests (the agent runs these in `/tmp`; results already seen in drafting)
+
+1. **Cache helper** with a stand-in font object: the same `(text, colour)` returns the same surface object; a different colour returns a different one; after 1,028 calls including a sweep of 1,024 knob values the cache held 4 entries (the sweep fills and empties it) and never exceeded 256.
+2. **Ticker step**: with the speed of 54 px/s and the elapsed-time step, 10 seconds move the ticker **540.00 pixels at 60, 30 and 15 ticks per second**; a 0.5 s stall at 30 ticks per second adds at most 5.4 pixels (total 543.6 in the 10 seconds).
+
+---
+
+
+---
+
+## E. Acceptance
+
+- The status line in section 0 is the acceptance record: accepted and merged by the owner on 10 Dec 2026. No waivers. The live reference was updated (4.7). Merge commit: not supplied.
+- **Open item, owner to add one line here:** the output of the screen comparison, if the two canvases still exist (`/tmp` is cleared on reboot):
+```bash
+cd ~/glitchbooth
+ls -l /tmp/disp1_canvas_old.png /tmp/disp1_canvas_new.png
+.venv/bin/python /tmp/disp1_compare.py /tmp/disp1_canvas_old.png /tmp/disp1_canvas_new.png
+```
+Expected: `IDENTICAL outside the video window and the ticker band`. If the files are gone, write `Screen comparison: output not kept; accepted on the booth checklist and the owner's inspection`.
+- **Draft for `docs/BASELINE.md` (record table row):** `| DISP1 accepted | 10 Dec 2026 | <merge commit> | 275a7e187eeade13 | 26e04a98e011eb3979c89bfd | not measured in this stage (effect code unchanged since ENV1) | 8.36 / 14.95 | 323.09 MB / 63.1 C | Display only: 30 ticks per second, ticker by time at 54 px/s, cached text. Same-day BEFORE on dev: 5.83 / 14.90, display thread CPU 99.2 % at max and 86.5 % at idle, effect loop 72.9 %. AFTER: display 53.2 % at max and 40.5 % at idle, effect loop 88.4 %. Live reference re-taken (ref --update DISP1 --include-live); timing reference intentionally unchanged (D69). |` and, in the Pi reference table, the live row: max 8.36 fps, 323.09 MB RSS, 63.1 C; idle 14.95 fps, 326.61 MB RSS, 58.2 C.
+- **Plan text made stale:** the display ticks at 30 per second, not 60; the ticker moves by time (`TICKER_SPEED` is now pixels per second); live references changed; the governor ceiling review is now due after DISP2.
+
