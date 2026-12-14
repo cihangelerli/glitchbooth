@@ -9,8 +9,6 @@ backup-files/
 captures_naked/
 captures_archive/
 naked_archive/
-docs/PLAN.md
-
 
 # Temporary machine snapshots; human-readable results go in docs/stages/<ID>.md
 docs/stages/.before_*.json
