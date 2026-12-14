@@ -1316,6 +1316,37 @@ def _positive_int(value):
     return number
 
 
+def _compare_module_order(before, after, new_modules):
+    """Pass when `after` is `before` plus exactly the declared new modules.
+
+    With no declared modules the two lists must be identical.
+    """
+    expected = set(new_modules)
+    added = set(after) - set(before)
+    kept = [name for name in after if name not in expected]
+    if kept == before and added == expected:
+        if expected:
+            return True, "new modules, as declared: " + ", ".join(sorted(expected))
+        return True, None
+    diff = list(
+        difflib.unified_diff(
+            before,
+            after,
+            fromfile="before_modules",
+            tofile="after_modules",
+            lineterm="",
+        )
+    )
+    note = "module_order diff:\n" + "\n".join(diff[:30])
+    if expected - added:
+        note += "\ndeclared but not added: " + ", ".join(sorted(expected - added))
+    return False, note
+
+
+def _module_list(value):
+    return [name.strip() for name in value.split(",") if name.strip()]
+
+
 def cmd_pi_check(args):
     sandbox = args.sandbox
     mode = "sandbox" if sandbox else "pi"
@@ -1411,18 +1442,15 @@ def cmd_pi_check(args):
                         "NOTE: BEFORE snapshot has no sys_modules_order; "
                         "skipping module-order comparison (older snapshot)."
                     )
-                elif before_data["sys_modules_order"] != sys_modules_order:
-                    ok2 = False
-                    diff = list(
-                        difflib.unified_diff(
-                            before_data["sys_modules_order"],
-                            sys_modules_order,
-                            fromfile="before_modules",
-                            tofile="after_modules",
-                            lineterm="",
-                        )
+                else:
+                    order_ok, order_note = _compare_module_order(
+                        before_data["sys_modules_order"],
+                        sys_modules_order or [],
+                        args.new_modules,
                     )
-                    t2_notes.append("module_order diff:\n" + "\n".join(diff[:30]))
+                    ok2 = ok2 and order_ok
+                    if order_note:
+                        t2_notes.append(order_note)
                 if before_data.get("bootlog") != bootlog:
                     diff = list(
                         difflib.unified_diff(
@@ -1654,6 +1682,12 @@ def main():
         type=_positive_int,
         default=1,
         help="Number of live measurement runs (default: 1)",
+    )
+    p_pi.add_argument(
+        "--new-modules",
+        type=_module_list,
+        default=[],
+        help="Comma-separated modules this stage adds (T2 accepts only these)",
     )
     p_pi.add_argument("--soak", type=float, default=None, help="Run T12 soak for N min")
     p_pi.add_argument("--sandbox", action="store_true", help="Sandbox mode (skip systemctl)")
