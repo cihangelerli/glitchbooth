@@ -789,6 +789,7 @@ try:
             pygame.draw.rect(virtual_canvas, UI_GREEN, VIDEO_RECT, VIDEO_BORDER_PX)
 
             # Draw QR placement guide indicator (live & countdown only)
+            """
             if QR_GUIDE_ENABLED:
                 virtual_canvas.fill(
                     UI_BLACK,
@@ -799,6 +800,7 @@ try:
                         QR_GUIDE_SIZE,
                     ),
                 )
+            """
             if (
                 QR_GUIDE_ENABLED
                 and current_mode != "countdown"
