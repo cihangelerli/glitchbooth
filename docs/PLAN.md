@@ -903,12 +903,11 @@ On **both** machines: `git status -sb` is clean and `git log --oneline -1` shows
 | `docs/BASELINE.md` | **yes** (v5) | the agent at acceptance (prompt F) |
 | `docs/stages/.before_*`, `.pi_result_*` | no (ignored caches) | the tools |
 | `docs/stages/*.txt`, `docs/stages/temp-files/` | no (ignored); append the content to section 7 instead | you |
-| `docs/PLAN.md` | **no** (local; this file, copied by you from the planning chat) | the planning chat |
+| `docs/PLAN.md` | **yes** | the planning chat, and the agent at acceptance (relevant parts only) |
 | `AGENTS.md`, `CLAUDE.md`, ... | no | you |
 
 `.gitignore` lines for v5 (replace the old `docs/stages/` and `docs/BASELINE.md` lines):
 ```
-docs/PLAN.md
 docs/stages/.before_*
 docs/stages/.pi_result_*
 docs/stages/*.txt
