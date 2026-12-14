@@ -2,7 +2,7 @@
 
 Recorded in **Task 0** on unmodified `dev` (`8f593a74845a5297d022eac18093816ea0bd8f7e`).
 
-- **`tuning.py` SHA-256 (first 16 hex):** `115a11711d039cdb` (1,337 lines)
+- **Current `tuning.py` SHA-256 (first 16 hex):** `275a7e187eeade13` (updated at CostRecal; Task 0 original was `115a11711d039cdb`, 1,337 lines)
 
 ---
 
@@ -18,7 +18,7 @@ Compare sandbox runs **only against sandbox runs** on the same machine before an
 | Check                               | Output (verified identical across 2 separate processes)  | Notes                                                                                                                                                                                                            |
 | ----------------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tools/baseline.py digest`          | `frames 275 pixel digest d84ed20a07e6e5b9f6b05560`       | Does **not** equal Pi digest `26e04a98e011eb3979c89bfd` (expected per Plan P3). `disabled effects: []`, labels `['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']` |
-| `tools/baseline.py ledger`          | `ledger vectors 60 digest 3e516be3cf6de7e3f31cae00`      | 11 digest scenes + 49 vectors from `random.Random(2026)`                                                                                                                                                         |
+| `tools/baseline.py ledger`          | `ledger vectors 60 digest 0c768d564d82eac4623d2586`      | 11 digest scenes + 49 vectors from `random.Random(2026)` (updated at CostRecal; Task 0 original was `3e516be3cf6de7e3f31cae00`) |
 | `tools/baseline.py ledger --warmup` | `warmup frames 12 pixel digest 52085fa024a839a02323b545` | 12 frames at all knobs 1023                                                                                                                                                                                      |
 
 ---
@@ -31,7 +31,7 @@ exceptions are the intentional root `glitchbooth` logger in
 `ops/logging_setup.py` and `glitchbooth.display` in `pygame_display.py`.
 `side-effects core` has no exceptions: it checks only statements that run at
 module import. The `ASCII font loaded.` log is inside `init_ascii_tiles()` and
-comes from the `server.py` call at line 1072, not from importing
+comes from the `server.py` call at line 1063, not from importing
 `core/effects/ascii_matrix.py`.
 
 ---
@@ -92,7 +92,15 @@ Midpoint of two supplied T5 runs; max FPS median was marked PASS but includes on
 
 | ENV1 accepted | 8 Dec 2026 | `ENV1` | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | 72.19 / 83.29 (BEFORE 71.40 / 82.92) | 5.83 / 14.90 | 328.30 MB / 62.6 C | One OpenCV (headless 5.0.0.93) and one pygame (pygame-ce 2.5.8). T5 per-effect miss on `packet_corruption` (2.11 and 1.97 ms against 1.86) accepted by the owner: the effect uses unseeded random numbers in `timing` |
 
+| E2 accepted | 7 Dec 2026 | `dev` (applied 7 Dec; `docs/stages/E2.md`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged) | not measured in this stage | not measured in this stage | Failure isolation around effect-module imports (`core/pipeline.py`, `server.py`). Pi offline T1, T2, T4 (`26e04a98e011eb3979c89bfd`), T11 (`0c768d564d82eac4623d2586` / warmup `ba3557c4f70739fcfbb01e30`) PASS; owner T8 clear. |
+
+| PERF-E6 / DISP0 | 9 Dec 2026 | none (measurement only) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured (display experiment) | tick 60: 5.56 / 14.92; tick 30: 7.95 / 14.95; tick 15: 9.25 / 14.98 | not recorded in table | Display tick experiment (`docs/stages/PERF-E6.md`) and tick profile (`docs/stages/DISP0.md`): one display tick costs 15–19 ms (~70% full-canvas rotation 6.5–7.6 ms + flip 4.5–5.4 ms); confirmed display rate limited the effect loop and led to DISP1/DISP2. |
+
 | DISP1 accepted | 10 Dec 2026 | `DISP1` (merge commit: `git log --oneline -1` on `dev`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged since the ENV1 row) | 8.36 / 14.95 | 323.09 MB / 63.1 C | Display only: 30 ticks per second, ticker by time at 54 px/s, cached text. Same-day BEFORE on `dev`: 5.83 / 14.90, display thread CPU 99 % at max and 82 to 92 % at idle, effect loop 73 %. AFTER: display 54 % at max and 41 % at idle, effect loop 88.5 %. Canvas comparison outside the video window and the ticker: identical. Ticker 54.0 px/s (old build 44 to 56 px/s depending on load). Live reference re-taken (`ref --update DISP1 --include-live`); the timing reference is intentionally unchanged (D69). |
+
+| DISP2 accepted | Dec 2026 | `DISP2` (P1R merged before S6; `docs/stages/DISP2.md`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged since the ENV1 row) | 8.85 / 14.97 (BEFORE 8.27 / 14.95) | 317.30 MB / 62.6 C (BEFORE 319.55 MB / 63.7 C) | Display only (P1R): retained `virtual_canvas` and dirty-region redraw in `pygame_display.py` while keeping whole-screen rotation/flip. Live reference remains the DISP1 reference (`8.36 / 14.95`). |
+
+| S6 accepted | 14 Dec 2026 | `stage/S6` (merge commit: `git log --oneline -1` on `dev`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged) | not measured in this stage | not measured in this stage | Hardware & sysinfo split: `hardware/__init__.py`, `hardware/camera.py`, `hardware/knobs.py`, `ops/sysinfo.py`; `server.py` 4,399 → 4,000 lines. Pi offline T1, T2 (`--new-modules`, no `bootlog diff`), T4 (`26e04a98e011eb3979c89bfd`), T11 (`0c768d564d82eac4623d2586` / warmup `ba3557c4f70739fcfbb01e30`) PASS; Pi manual checks (T8) 6/6 PASS. |
 
 CostRecal Pi timing summary: the two reported runs were `75.79 / 86.85 ms`
 and `75.19 / 87.36 ms` (effects sum / whole pipeline at all knobs max).
