@@ -31,7 +31,7 @@ exceptions are the intentional root `glitchbooth` logger in
 `ops/logging_setup.py` and `glitchbooth.display` in `pygame_display.py`.
 `side-effects core` has no exceptions: it checks only statements that run at
 module import. The `ASCII font loaded.` log is inside `init_ascii_tiles()` and
-comes from the `server.py` call at line 1063, not from importing
+comes from the `server.py` start-up call, not from importing
 `core/effects/ascii_matrix.py`.
 
 ---
@@ -76,31 +76,18 @@ owner's note: the timing references are still the 22 Nov values, deliberately (D
 ## Record Table (Plan 12.9)
 
 | Item | Date | Tag / commit | `tuning.py` hash | Pixel digest | Effects sum / whole pipeline at max (ms) | FPS at max / idle | RSS / temperature at max | Notes |
-
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | after effects merge, F3, F2 | 22 Nov 2026 | `dev` | `115a11711d039cdb` | `26e04a98e011eb3979c89bfd` | 75.27 / 86.57 | to be taken | to be taken | baseline of this plan; hashes of 26 Nov verified from your files: `server.py` `4b24b9df360ad71a`, `state.py` `e27b5e0586207e8b`, `pygame_display.py` `d0eede399ea8c3f1`, `core/pipeline.py` `efd59a520a6ec37d` |
-
 | E1 accepted | 1 Dec 2026 | `E1` | `e5beba032cba099a` | `26e04a98e011eb3979c89bfd` | 76.01 / 87.39 | 5.50 / 14.90 | 331.14 MB / 62.0 C | accepted E1 Pi record |
-
-| CostRecal accepted | 6 Dec 2026 | not supplied | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | 75.49 / 87.11\* | 5.55\* / 14.90 325.66 MB / 63.10 C | \*
-Midpoint of two supplied T5 runs; max FPS median was marked PASS but includes one 0.0 FPS/no-frame-advance sample. Repeat max with preview confirmed. New ledger `0c768d564d82eac4623d2586`; Pi warm-up `ba3557c4f70739fcfbb01e30`; the owner has since updated the sandbox and Pi ledger references to this digest. |
-
-| OPT1 accepted | 8 Dec 2026 | `dev` (`ba5ab14`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | 71.93 / 83.80 | 5.80 / 14.90 | 323.69 MB / 63.7 C | A1, A3, A4 (A5 dropped); same-day before: 75.64 / 87.06 ms |
-
-"""added by owner"""
-| OPT1 accepted | 7 Dec 2026 | `OPT1` | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | 71.93 / 83.80 (same-day BEFORE 75.64 / 87.06) | 5.80 / 14.90 | 323.69 MB / 63.7 C | A1, A3, A4 (A5 dropped): ASCII Matrix 7.65 to 7.29, Chroma Bleed 7.05 to 4.59, Bitwise Databend 2.78 to 1.88 ms | \*results of the effects optimization parallel work recorded.
-"""added by owner"""
-
+| CostRecal accepted | 6 Dec 2026 | not supplied | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | 75.49 / 87.11\* | 5.55\* / 14.90 | 325.66 MB / 63.10 C | \*Midpoint of two supplied T5 runs; max FPS median was marked PASS but includes one 0.0 FPS/no-frame-advance sample. Repeat max with preview confirmed. New ledger `0c768d564d82eac4623d2586`; Pi warm-up `ba3557c4f70739fcfbb01e30`; the owner has since updated the sandbox and Pi ledger references to this digest. |
+| OPT1 accepted | 8 Dec 2026 | `dev` (`ba5ab14`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | 71.93 / 83.80 (same-day before 75.64 / 87.06) | 5.80 / 14.90 | 323.69 MB / 63.7 C | A1, A3, A4 (A5 dropped): ASCII Matrix 7.65 to 7.29, Chroma Bleed 7.05 to 4.59, Bitwise Databend 2.78 to 1.88 ms |
 | ENV1 accepted | 8 Dec 2026 | `ENV1` | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | 72.19 / 83.29 (BEFORE 71.40 / 82.92) | 5.83 / 14.90 | 328.30 MB / 62.6 C | One OpenCV (headless 5.0.0.93) and one pygame (pygame-ce 2.5.8). T5 per-effect miss on `packet_corruption` (2.11 and 1.97 ms against 1.86) accepted by the owner: the effect uses unseeded random numbers in `timing` |
-
 | E2 accepted | 7 Dec 2026 | `dev` (applied 7 Dec; `docs/stages/E2.md`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged) | not measured in this stage | not measured in this stage | Failure isolation around effect-module imports (`core/pipeline.py`, `server.py`). Pi offline T1, T2, T4 (`26e04a98e011eb3979c89bfd`), T11 (`0c768d564d82eac4623d2586` / warmup `ba3557c4f70739fcfbb01e30`) PASS; owner T8 clear. |
-
 | PERF-E6 / DISP0 | 9 Dec 2026 | none (measurement only) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured (display experiment) | tick 60: 5.56 / 14.92; tick 30: 7.95 / 14.95; tick 15: 9.25 / 14.98 | not recorded in table | Display tick experiment (`docs/stages/PERF-E6.md`) and tick profile (`docs/stages/DISP0.md`): one display tick costs 15–19 ms (~70% full-canvas rotation 6.5–7.6 ms + flip 4.5–5.4 ms); confirmed display rate limited the effect loop and led to DISP1/DISP2. |
-
 | DISP1 accepted | 10 Dec 2026 | `DISP1` (merge commit: `git log --oneline -1` on `dev`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged since the ENV1 row) | 8.36 / 14.95 | 323.09 MB / 63.1 C | Display only: 30 ticks per second, ticker by time at 54 px/s, cached text. Same-day BEFORE on `dev`: 5.83 / 14.90, display thread CPU 99 % at max and 82 to 92 % at idle, effect loop 73 %. AFTER: display 54 % at max and 41 % at idle, effect loop 88.5 %. Canvas comparison outside the video window and the ticker: identical. Ticker 54.0 px/s (old build 44 to 56 px/s depending on load). Live reference re-taken (`ref --update DISP1 --include-live`); the timing reference is intentionally unchanged (D69). |
-
 | DISP2 accepted | Dec 2026 | `DISP2` (P1R merged before S6; `docs/stages/DISP2.md`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged since the ENV1 row) | 8.85 / 14.97 (BEFORE 8.27 / 14.95) | 317.30 MB / 62.6 C (BEFORE 319.55 MB / 63.7 C) | Display only (P1R): retained `virtual_canvas` and dirty-region redraw in `pygame_display.py` while keeping whole-screen rotation/flip. Live reference remains the DISP1 reference (`8.36 / 14.95`). |
-
 | S6 accepted | 14 Dec 2026 | `stage/S6` (merge commit: `git log --oneline -1` on `dev`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged) | not measured in this stage | not measured in this stage | Hardware & sysinfo split: `hardware/__init__.py`, `hardware/camera.py`, `hardware/knobs.py`, `ops/sysinfo.py`; `server.py` 4,399 → 4,000 lines. Pi offline T1, T2 (`--new-modules`, no `bootlog diff`), T4 (`26e04a98e011eb3979c89bfd`), T11 (`0c768d564d82eac4623d2586` / warmup `ba3557c4f70739fcfbb01e30`) PASS; Pi manual checks (T8) 6/6 PASS. |
+| S7 accepted | 15 Dec 2026 | `stage/S7` (merge commit: `git log --oneline -1` on `dev`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged) | not measured in this stage | not measured in this stage | Ops split (`ops/shutdown.py`, `ops/health.py`, `ops/power.py`, `current_notice` + `MSG_CAMERA` in `ops/notice.py`, `SHUTDOWN_REASON`/`SHUTDOWN_DETAIL`/`EXIT_CODE` to `state.py`), `server.py` 4,000 to 3,385 lines, Pi offline T1/T4/T11 PASS with the T2 waiver (load order only), `watchdog` subcommand added, Pi manual checks 7/7 PASS. |
 
 CostRecal Pi timing summary: the two reported runs were `75.79 / 86.85 ms`
 and `75.19 / 87.36 ms` (effects sum / whole pipeline at all knobs max).
