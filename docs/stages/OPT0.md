@@ -1,17 +1,17 @@
 # OPT0: realistic test scenes for the baseline tool (and the clip recorder)
 
-> Plan v6. One file per stage; tracked in git. Writers: agents (sections 1 to 4, draft of 8), tools (5 and 6), you (7 and 8). Sections 1 and 2 were written in the planning chat (v1, 15 Dec 2026). **Status of 2.2: `tools/record_scene.py` is exact; the `tools/baseline.py` change list and its exact diff (2.2, written 15 Dec 2026) are against dev @ `a034186` (1,761 lines, hash `b1ea60097df62336`). The agent applies the diff, or re-derives it if the file differs, and reports every touched line outside new code. Owner decisions A and B approved 15 Dec 2026 (see 2.6).**
+> Plan v6. One file per stage; tracked in git. Writers: agents (sections 1 to 4, draft of 8), tools (5 and 6), you (7 and 8). Sections 1 and 2 were written in the planning chat (v1 15 Dec 2026, **v2 16 Dec 2026: the exact `tools/baseline.py` diff, written against `dev` after S7, and the owner decisions A and B**). **Status: complete; ready for `APPROVED OPT0`.**
 
 ## 0. Record  <!-- updated at acceptance -->
 | | |
 |---|---|
-| Status | proposed (S7 accepted 15 Dec 2026; `baseline.py` diff written; waits for `APPROVED OPT0`) |
-| Base | dev @ `a034186`, tag pre-OPT0 (refill if more commits land first) |
+| Status | proposed (v2, complete; waits for `APPROVED OPT0`) |
+| Base | dev @ a034186 (docs-only commits after `S7 accepted`), tag pre-OPT0; `tools/baseline.py` hash `b1ea60097df62336` (1,761 lines), `tools/proof.py` `0a5118c3ca6efdbb` |
 | tuning.py hash before / after | 275a7e187eeade13 / must be the same |
 | Merge commit | |
 
 ## 1. Stage brief
-**Goal:** add realistic test scenes to the baseline tool as a new option (`--scene face|real` for `digest` and `timing`, passed through by `pi-check`), add the recorder for the real clip, and fix B17 (timing seeding); every default scene, digest, command and reference stays as it is, except that `timing` is now seeded (B17).
+**Goal:** add realistic test scenes to the baseline tool as a new option (`--scene face|real` for `digest` and `timing`, passed through by `pi-check`), add the recorder for the real clip, and fix B17 (timing seeding); every default scene, digest, command and reference stays as it is, except that timing is now seeded (B17).
 **May change:** `tools/baseline.py`, `tools/record_scene.py` (new), `docs/stages/OPT0.md`.
 **Must not change:** `tuning.py`, `core/`, `server.py`, `state.py`, every lane S file, `reference.json` (only `ref --update`, typed by you), `.gitignore` (the clip lives outside the repo).
 **Names that must stay importable (12.6):** everything the scripts import today (`server.initialize_crt_mask`, `apply_glitch_pipeline`, `ControlPacket`, `DISABLED_EFFECTS`, `get_knob_labels`, `state.MUTABLE_PROCESSING_BUFFER`, `core.pipeline.effect_plan`, `_windowed_raw`, the crt and moire overlays).
@@ -23,24 +23,28 @@
 4. B17 (timing seeding) is included. No timing reference update in this stage.
 5. **Owner exception to D54 (two tool files only):** `tools/record_scene.py` is a third tool file, kept in the repo because it will be useful again (Part 0 rule 8 allows one extra file when the proposal asks and the owner approves). Recorded as D88 in the plan (see section 8).
 6. Code-made scene, tool, references: may be tracked. The clip: never.
-7. **Scene runs are extra, never replacements (15 Dec 2026).** With `--scene`, `pi-check` runs the default T4 and T5 exactly as today and adds a scene step. The scene digest is compared with the same stage's BEFORE snapshot (PASS or FAIL); with no BEFORE scene and no reference it prints `NO REFERENCE (recorded only)`. Scene timing is information only.
-8. **`real` frames are the clip frames untouched** (no inverted band, no added noise).
+7. **`--scene real` uses the clip frame untouched** (no inverted band, no added noise): added noise would hide the realistic content the scene exists to measure.
+8. **Scene runs in `pi-check` are extra rows, never a change to T4 or T5.** The scene digest is compared with the same stage's BEFORE (if it exists) and with `scene_digests.<scene>` (if it exists); with neither it prints `NO REFERENCE (recorded only)`, which is not a pass. The default T4 and T5 stay as they are (owner decision A, 16 Dec).
+9. **One existing line is touched:** `frames[i % 8]` becomes `frames[i % len(frames)]` in `cmd_timing` (identical for the default 8 frames; owner decision B, 16 Dec).
+10. **The clip is already recorded and verified** (15 Dec): `(120, 480, 640, 3)` `uint8`, 110,592,128 bytes, the same SHA-256 on the Pi and the Mac (`1e6b67e8d6c1c7ebd055f6f0afa2fb1ac89ed38a3681d70a6ae6be1a4aa6e3af`), in `~/glitchbooth-scenes/` on both. The frame gaps printed during recording were not kept; accepted (OPT0 does not need them).
+11. **The clip wraps:** 120 frames serve the 275-frame digest as `clip[n % 120]`, so there is a jump cut at frames 120 and 240. It affects only the digest; timing uses 95 consecutive frames. Accepted.
 
 ## 2. Proposal
 ### 2.1 Plain-language summary
 - The current digest and timing scenes are a gradient with noise. They under-measure content-dependent effects (Data Mosh about 15 times, ASCII +36 %, Melt overdraw 3.2 times instead of 1.4 times in the sandbox), so they cannot judge Melt or a realistic cost.
 - `--scene face` is a deterministic moving face-like picture made by code. The agent verifies with it in the sandbox. It never needs your face.
-- `--scene real` replaces only the frame source with consecutive frames of your clip (`real_frames.npy`, lossless, 640 by 480 BGR, read with `mmap_mode="r"`, not loaded into RAM), untouched. Knob vectors, seeds, hashing and output format stay. The clip has 120 frames and the digest uses 275, so it wraps once or twice with a jump cut; this affects only the digest (timing uses 95 frames). Accepted.
-- Without the flag, every command keeps today's scenes, output format, digests and references. The one default change is B17: `timing` now seeds numpy before each measured block, so `packet_corruption` becomes repeatable (its numbers may differ slightly from older runs). The timing reference is not updated in this stage (D69).
-- New references (the real-scene digest) live under new optional keys in `reference.json`, written only by `ref --update <ID> --scene real` after you type `yes`. A missing key prints `NO REFERENCE (recorded only)`, never PASS.
+- `--scene real` replaces only the frame source with frames of your clip (`real_frames.npy`, lossless, 640 by 480 BGR, read with `mmap_mode="r"`, not loaded into RAM), **untouched**. Knob vectors, seeds, hashing and output format stay.
+- Without the flag, every command keeps today's scenes, output format, digests and references. The one default change is B17: timing now seeds numpy before each measured block, so packet_corruption becomes repeatable (its numbers may differ slightly from older runs). The timing reference is not updated in this stage (D69).
+- `pi-check <ID> --scene real` adds one row, "T4 digest, scene real": it compares with the same stage's BEFORE and with the scene reference when they exist, otherwise it records the digest and says `NO REFERENCE (recorded only)`. It also writes the scene digest to its **own** result file (`docs/stages/.pi_result_pi_scene_real_<ID>.json`), which a later `--live` run cannot overwrite. With `--timing` the scene timing is shown as information only.
+- New references live under a new optional key `scene_digests.<scene>` in the `pi` and `sandbox` sections of `reference.json`, written only by `ref --update <ID> --scene real` (usual diff, null protection, you type `yes`). It cannot be combined with `--include-timing` or `--include-live`. On the Pi the result file has to be copied to the Mac first (section 2.4), because `ref` runs on the Mac only.
 - B17: `timing` seeds numpy per measurement like `digest` does, so `packet_corruption` stops varying between runs on identical code.
-- `tools/record_scene.py` records the clip on the Pi through the same camera path as the booth (copy of `hardware/camera.py`: V4L2 index 0 to 2, one read, then width, height, fps, buffer size 1, same resize) and refuses to write inside the repo.
+- `tools/record_scene.py` recorded the clip on the Pi through the same camera path as the booth (copy of `hardware/camera.py`: V4L2 index 0 to 2, one read, then width, height, fps, buffer size 1, same resize) and refuses to write inside the repo. The clip is done; the script is kept for later.
 - Same Pi session also takes the new live reference and the zero-code residual-gap snapshot (section 2.4).
 - No booth code changes, so the pixel digest, the ledger and the live behaviour cannot move.
 - Rollback: one revert; the booth is not affected.
 
 ### 2.2 Scope and exact changes
-**New file `tools/record_scene.py`** (exact; black-formatted at 88 columns, imports sorted, no import-time side effects, reads `FRAME_W`, `FRAME_H` and `CAMERA_FPS` from `tuning.py` and falls back to 640 by 480 at 15 fps with a printed note if it is run as a copy outside the repo). Tested here only with a fake camera (guards: refuses to write inside the repo, refuses to overwrite without `--force`, works from a copy outside the repo); **not tested with your camera**.
+**New file `tools/record_scene.py`** (exact; black-formatted at 88 columns, imports sorted, no import-time side effects, reads `FRAME_W`, `FRAME_H` and `CAMERA_FPS` from `tuning.py` and falls back to 640 by 480 at 15 fps with a printed note if it is run as a copy outside the repo). The clip of 15 Dec was recorded with this script (checked on both machines, decision 10); the guards (refuses to write inside the repo, refuses to overwrite without `--force`, works from a copy outside the repo) were tested with a fake camera.
 
 ```python
 """Record a short lossless clip of the booth camera for the realistic test scene.
@@ -174,110 +178,106 @@ if __name__ == "__main__":
     main()
 ```
 
-**`tools/baseline.py` (change list).** Written against dev @ `a034186`: 1,761 lines, hash `b1ea60097df62336`. About 150 to 200 new lines. Line numbers are of that file; the agent re-derives them. Default path of every command is unchanged except B17.
-1. **Helpers**, new, after `_synthetic_base` (line 58):
-   - scene folder reader (`GB_SCENE_DIR`, default `~/glitchbooth-scenes`);
-   - `face` generator, numpy only; frame `n` is always the same picture (moving ellipse, eyes, mouth, striped background, noise from `RandomState(7)`);
-   - clip loader with `np.load(..., mmap_mode="r")`. A missing, empty, wrong-shape (not `(N, h, w, 3)` for the booth buffer's `h`, `w`, i.e. 480 by 640) or non-`uint8` clip gives one clear message and exit code 1, no traceback.
-2. **`cmd_digest`** (line 85): one inserted block after line 100 (the line that fills `MUTABLE_PROCESSING_BUFFER`), before `n += 1`. With a scene, the buffer is overwritten with scene frame `n`; `real` is `clip[n % N]`. The default lines stay. Scene runs print `scene: <name>` as the last line, so `| head -1` still shows the digest. The `def` line is not changed (the new code reads `getattr(_args, "scene", None)`).
-3. **`cmd_timing`** (line 124):
-   - With a scene, `frames` (line 133) becomes 95 consecutive scene frames.
-   - Line 148, `frames[i % 8]`, becomes `frames[i % len(frames)]`. This is the **only touched existing line** (same result for the default 8 frames).
-   - B17: `np.random.seed(11)` as the first statement of `timed()` (line 145).
-   - Output format unchanged; the scene name is printed on its own header line that `_parse_timing_out` does not match (tested).
-4. **`pi-check`** (line 1391): new `--scene face|real`, refused together with `--live` or `--soak`. A scene step is inserted before `if args.timing:` (line 1571).
-   - Runs `digest --scene X`; with `--timing` also `timing --scene X`, information only.
-   - Compares the scene digest with the same stage's BEFORE snapshot (new key `scene_digests`); `--before --scene X` stores it there.
-   - Writes the value, through the existing `_save_pi_result`, to its own file `.pi_result_pi_scene_real_<ID>.json` (sandbox: `.pi_result_sandbox_scene_real_<ID>.json`), so a later `--live` run cannot overwrite it. The name starts like the existing result files, and its JSON `mode` is `pi_scene_real`, so `_latest_pi_result` never picks it up (tested). The agent confirms with `git check-ignore` that the file is ignored; `.gitignore` must not change, and if it is not ignored, stop and ask.
-5. **`ref`** (line 619): `ref --update <ID> --scene real` is a separate branch at the top of `cmd_ref`. It reads the scene file, shows the usual diff, keeps the null protection, asks `yes`, and changes only `scene_digests.real` in the chosen section. It refuses `--include-timing` and `--include-live` with it. Without `--scene`, `ref` is unchanged.
-6. **`main()`** (line 1664): `--scene` (choices `face`, `real`) is added to `digest`, `timing`, `pi-check` and `ref` with a loop over `sub.choices[...]`, so lines 1668 and 1669 stay byte-identical.
-7. **Not touched:** `watchdog`, `live`, `ledger`, `_run_t1`, `_run_t2`, `_latest_pi_result`, `_save_pi_result`, `--diag`, the thresholds, the start-up record, `tools/proof.py`, `reference.json`.
+**`tools/baseline.py` (exact diff, against `dev` @ a034186, file hash `b1ea60097df62336`, 1,761 lines).** 222 lines are added (blank lines included); **one existing line is replaced** (`frames[i % 8]`, decision 9); nothing else is edited, in particular not `watchdog`, `live`, `ledger`, `_run_t1`, `_run_t2`, `_latest_pi_result`, `_save_pi_result`, `--diag`, the thresholds, `tools/proof.py` and `reference.json`. After the change the file has 1,982 lines, hash `5d837b60d761524b` (to be re-derived by the agent).
 
-**`tools/baseline.py` (exact diff).** Written 15 Dec 2026 against `tools/baseline.py` at dev @ `a034186` (1,761 lines, sha256 starts `b1ea60097df62336`). Result: 1,956 lines, sha256 starts `30912a4ad977fa8a`; 196 lines added, 1 line changed (the `frames[i % 8]` line, decision B). Also supplied as the file `OPT0_baseline.diff` (apply from the repo root: `git apply --check OPT0_baseline.diff && git apply OPT0_baseline.diff`).
-
-Differences from the change list, all by construction: the clip shape is compared with the booth buffer's `h` and `w` (the same 480 by 640); the digest prints `scene: <name>` as its last line and timing prints it before its header line.
+| # | Where | What |
+|---|---|---|
+| 1 | after `_synthetic_base` | `SCENES`, `_scene_dir` (`GB_SCENE_DIR`, default `~/glitchbooth-scenes`), `_face_frame` (numpy only; frame n is always the same: moving head, eyes, mouth, striped background, small noise from `RandomState(1000 + n)`), `_load_real_clip` (memory map; one line and a non-zero exit for a missing, unreadable, empty, wrong-shaped, wrong-typed or zero-frame clip), `_scene_source`, `_scene_frames` |
+| 2 | `cmd_digest` | `source = _scene_source(...)`; one inserted block after the line that fills the buffer: with a scene the frame is replaced by `source(n)` (`real` is `clip[n % N]`, untouched); a last line `scene: <name>` so `\| head -1` still shows the digest line |
+| 3 | `cmd_timing` | with a scene, `frames` is 95 consecutive scene frames (`n_frames + warm`); `np.random.seed(11)` as the first line of `timed()` (B17); the one touched line `frames[i % len(frames)]` |
+| 4 | before `cmd_ref` | `_ref_update_scene`: the `--scene` branch of `ref --update`; reads only the scene result file, shows the diff, asks for `yes`, writes only `scene_digests.<scene>` |
+| 5 | before `cmd_pi_check` | `_run_scene_check`: runs `digest --scene X` in the work copy and compares with BEFORE and with the reference (decision 8) |
+| 6 | `cmd_pi_check` | the scene row after T11 and before T5; with `--timing` the scene timing as information (stored in the BEFORE snapshot as `scene_<name>_timing`); the scene digest in the BEFORE snapshot as `scene_<name>_digest`; a separate result file, written after the normal one |
+| 7 | `main()` | `--scene face\|real` for `digest`, `timing` (added through `sub.choices`, so the two existing `add_parser` lines are not edited), `ref` and `pi-check`; `pi-check --scene` is refused together with `--live` or `--soak` |
 
 ```diff
-diff --git a/tools/baseline.py b/tools/baseline.py
-index 1f42ca3..26fd8d6 100644
 --- a/tools/baseline.py
 +++ b/tools/baseline.py
-@@ -64,6 +64,65 @@ def _synthetic_base(np, h, w):
+@@ -64,6 +64,75 @@
      ).astype(np.uint8)
  
  
-+# Realistic test scenes (OPT0): --scene face|real for digest, timing, pi-check, ref.
-+SCENE_CHOICES = ("face", "real")
++SCENES = ("face", "real")
 +
 +
 +def _scene_dir():
++    """Folder of the owner's clip: GB_SCENE_DIR, default ~/glitchbooth-scenes."""
 +    return Path(os.environ.get("GB_SCENE_DIR", "~/glitchbooth-scenes")).expanduser()
 +
 +
-+def _scene_fail(message):
-+    print("ERROR: " + message)
-+    sys.exit(1)
-+
-+
-+def _scene_face_frame(np, h, w, n):
-+    """Face-like picture made by code; frame n is always the same picture."""
++def _face_frame(np, h, w, n):
++    """Deterministic moving face-like picture (OPT0): frame n is always the same."""
 +    yy, xx = np.mgrid[0:h, 0:w]
-+    f = np.empty((h, w, 3), np.uint8)
-+    f[...] = (40 + 30 * (((xx + 3 * n) // 24) % 2))[..., None]
-+    cx = int(w * (0.5 + 0.18 * math.sin(n / 9.0)))
-+    cy = int(h * (0.5 + 0.06 * math.sin(n / 5.0)))
-+    rx, ry = w // 5, h // 3
-+    f[((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2 <= 1.0] = (150, 170, 210)
-+    for side in (-1, 1):
-+        ex, ey = cx + side * rx // 2, cy - ry // 4
-+        f[(xx - ex) ** 2 + (yy - ey) ** 2 <= (rx // 8) ** 2] = (20, 20, 20)
-+    gap = 4 + int(10 * abs(math.sin(n / 4.0)))
-+    f[(abs(xx - cx) <= rx // 3) & (abs(yy - (cy + ry // 2)) <= gap)] = (30, 30, 120)
-+    noise = np.random.RandomState(1000 + n).randint(-8, 9, f.shape)
-+    return (f.astype(np.int16) + noise).clip(0, 255).astype(np.uint8)
++    img = np.empty((h, w, 3), np.int16)
++    img[:] = (70, 60, 50)
++    img += (((xx // 32) % 2) * 14 + (yy * 20 // h))[..., None]
++    img[int(h * 0.79) :] = (90, 60, 50)
++    cx = w // 2 + int(round(90 * math.sin(n / 6.0)))
++    cy = h // 2 + int(round(30 * math.cos(n / 5.0)))
++    a, b = 120, 160
++    img[(xx - cx) ** 2 * b * b + (yy - cy) ** 2 * a * a <= a * a * b * b] = (
++        190,
++        200,
++        225,
++    )
++    for dx in (-40, 40):
++        img[(xx - cx - dx) ** 2 + (yy - cy + 40) ** 2 <= 18 * 18] = (30, 30, 30)
++    mb = 8 + int(round(6 * (1 + math.sin(n / 3.0))))
++    img[(xx - cx) ** 2 * mb * mb + (yy - cy - 70) ** 2 * 36 * 36 <= 36 * 36 * mb * mb] = (
++        40,
++        40,
++        90,
++    )
++    noise = np.random.RandomState(1000 + n).randint(-6, 7, img.shape)
++    return (img + noise).clip(0, 255).astype(np.uint8)
 +
 +
-+def _load_scene_clip(np, h, w):
-+    """Open the recorded clip read-only (mmap); one clear message if unusable."""
++def _load_real_clip(np, h, w):
++    """Memory-map the owner's clip; one clear line and a non-zero exit if unusable."""
 +    path = _scene_dir() / "real_frames.npy"
 +    if not path.is_file():
-+        _scene_fail("scene clip not found: %s (record it with tools/record_scene.py)" % path)
++        sys.exit(f"scene real: no clip at {path} (record it with tools/record_scene.py)")
 +    try:
 +        clip = np.load(path, mmap_mode="r")
-+    except Exception as exc:
-+        _scene_fail("scene clip cannot be read: %s (%s)" % (path, exc))
-+    if clip.dtype != np.uint8:
-+        _scene_fail("scene clip must be uint8, found %s" % clip.dtype)
-+    if clip.ndim != 4 or clip.shape[1:] != (h, w, 3):
-+        _scene_fail("scene clip shape %s, expected (N, %d, %d, 3)" % (clip.shape, h, w))
-+    if clip.shape[0] < 1:
-+        _scene_fail("scene clip has no frames")
++    except Exception as exc:  # not a .npy, empty or truncated file
++        sys.exit(f"scene real: cannot read {path}: {exc}")
++    if clip.dtype != np.uint8 or clip.ndim != 4 or clip.shape[1:] != (h, w, 3):
++        sys.exit(
++            f"scene real: {path} must be uint8 (N, {h}, {w}, 3), "
++            f"found {clip.dtype} {clip.shape}"
++        )
++    if len(clip) == 0:
++        sys.exit(f"scene real: {path} holds no frames")
 +    return clip
 +
 +
 +def _scene_source(np, scene, h, w):
-+    """Return source(n) giving scene frame n, or None for the default scene."""
++    """frame(n) for a scene option, or None for the default (gradient) scenes."""
 +    if not scene:
 +        return None
 +    if scene == "face":
-+        return lambda n: _scene_face_frame(np, h, w, n)
-+    clip = _load_scene_clip(np, h, w)
++        return lambda n: _face_frame(np, h, w, n)
++    clip = _load_real_clip(np, h, w)
 +    return lambda n: clip[n % len(clip)]
++
++
++def _scene_frames(np, scene, h, w, count):
++    source = _scene_source(np, scene, h, w)
++    return [source(k) for k in range(count)]
 +
 +
  def _digest_scenes():
      """The 11 fixed knob vectors used by Script C (275 frames total) and L0."""
      scenes = [[0] * 6, [1023] * 6, [512] * 6]
-@@ -88,6 +147,8 @@ def cmd_digest(_args):
+@@ -88,6 +157,7 @@
      rs = np.random.RandomState(7)
      base = _synthetic_base(np, h, w)
      scenes = _digest_scenes()
-+    scene = getattr(_args, "scene", None)
-+    source = _scene_source(np, scene, h, w)
++    source = _scene_source(np, getattr(_args, "scene", None), h, w)
      digest = hashlib.sha256()
      t, n = 1000.0, 0
      for knobs in scenes:
-@@ -98,6 +159,8 @@ def cmd_digest(_args):
+@@ -98,6 +168,8 @@
              f[r : r + 40] = 255 - f[r : r + 40]
              noisy = f.astype(np.int16) + rs.randint(-12, 12, f.shape)
              state.MUTABLE_PROCESSING_BUFFER[:] = noisy.clip(0, 255).astype(np.uint8)
@@ -286,23 +286,22 @@ index 1f42ca3..26fd8d6 100644
              n += 1
              t += 1 / 15
              server.apply_glitch_pipeline(
-@@ -107,6 +170,8 @@ def cmd_digest(_args):
+@@ -107,6 +179,8 @@
      print("frames", n, "pixel digest", digest.hexdigest()[:24])
      print("disabled effects:", sorted(server.DISABLED_EFFECTS))
      print("labels:", server.get_knob_labels())
-+    if scene:
-+        print("scene:", scene)
++    if getattr(_args, "scene", None):
++        print("scene:", _args.scene)
  
  
  # =========================================================================
-@@ -137,15 +202,20 @@ def cmd_timing(_args):
+@@ -137,15 +211,19 @@
          for _ in range(8)
      ]
      n_frames, warm = 80, 15
 +    scene = getattr(_args, "scene", None)
-+    source = _scene_source(np, scene, h, w)
-+    if source is not None:
-+        frames = [source(i) for i in range(n_frames + warm)]
++    if scene:
++        frames = _scene_frames(np, scene, h, w, n_frames + warm)
  
      def stats(xs):
          xs = sorted(xs)
@@ -317,64 +316,47 @@ index 1f42ca3..26fd8d6 100644
              t += 1 / 15
              a = time.perf_counter()
              call(t)
-@@ -155,6 +225,8 @@ def cmd_timing(_args):
-         return stats(ts)
- 
-     plan = P.effect_plan() if hasattr(P, "effect_plan") else P._EFFECT_PLAN
-+    if scene:
-+        print("scene:", scene)
-     print(
-         "effect timing, %d frames each, milliseconds per call (effect code only)"
-         % n_frames
-@@ -616,6 +688,65 @@ def _save_pi_result(stage_id, mode, passed, values):
+@@ -616,6 +694,56 @@
      path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
  
  
-+def _ref_update_scene(args, refs):
++def _ref_update_scene(args):
 +    """ref --update <ID> --scene X: store scene_digests.X from the scene result file."""
-+    scene = args.scene
 +    if args.include_timing or args.include_live:
-+        print("Ref update refused: --scene cannot be combined with --include-timing or --include-live.")
-+        return 1
-+    mode = "sandbox" if args.sandbox else "pi"
-+    path = (
-+        ROOT_DIR
-+        / "docs"
-+        / "stages"
-+        / f".pi_result_{mode}_scene_{scene}_{args.stage}.json"
-+    )
-+    if not path.exists():
 +        print(
-+            f"Ref update refused: {path.name} not found. Run "
-+            f"'pi-check {args.stage} --scene {scene}' first (copy the file "
-+            "from the Pi to docs/stages/ on this machine)."
++            "Ref update refused: --scene cannot be combined with "
++            "--include-timing or --include-live."
 +        )
 +        return 1
-+    try:
-+        data = json.loads(path.read_text(encoding="utf-8"))
-+    except (OSError, json.JSONDecodeError) as exc:
-+        print(f"Ref update refused: could not read {path.name}: {exc}")
++    mode = "sandbox" if args.sandbox else "pi"
++    result = _latest_pi_result(
++        args.stage, f"{mode}_scene_{args.scene}", allow_failed=args.allow_failed
++    )
++    if result is None:
++        print(
++            f"Ref update refused: no pi-check result for scene '{args.scene}' of "
++            f"stage '{args.stage}' ({mode}). Run pi-check {args.stage} --scene "
++            f"{args.scene} first; on the Pi, copy docs/stages/"
++            f".pi_result_{mode}_scene_{args.scene}_{args.stage}.json to this machine."
++        )
 +        return 1
-+    if data.get("stage") != args.stage or data.get("mode") != f"{mode}_scene_{scene}":
-+        print(f"Ref update refused: {path.name} is not a {mode} {scene} result for '{args.stage}'.")
-+        return 1
-+    if data.get("passed") is not True and not args.allow_failed:
-+        print(f"Ref update refused: {path.name} is a failed result (use --allow-failed to override).")
-+        return 1
-+    new_value = ((data.get("values") or {}).get("scene_digests") or {}).get(scene)
++    candidate, source = result
++    new_value = candidate.get("scene_digest")
 +    if _empty_value(new_value):
-+        print(f"Ref update refused: {path.name} has no {scene} digest.")
++        print("Ref update refused: the scene result holds no digest.")
 +        return 1
++    refs = _load_refs()
 +    section = refs.setdefault(mode, {})
-+    old_map = dict(section.get("scene_digests") or {})
++    old_digests = section.get("scene_digests") or {}
++    old_value = old_digests.get(args.scene)
 +    print(f"Proposed update for '{mode}', stage '{args.stage}', in {REF_PATH}")
-+    print(f"Value source: {path.name}")
++    print(f"Value source: {source}")
 +    print("Diff (old -> new):")
 +    print(
-+        f"- scene_digests.{scene}: "
-+        f"{_ref_diff_value(old_map.get(scene))} -> {_ref_diff_value(new_value)}"
++        f"- scene_digests.{args.scene}: "
++        f"{_ref_diff_value(old_value)} -> {_ref_diff_value(new_value)}"
 +    )
-+    print("Fields left unchanged: everything else")
++    print("All other reference fields are left unchanged.")
 +    try:
 +        answer = input("Type 'yes' to write docs/baseline/reference.json: ").strip()
 +    except EOFError:
@@ -382,160 +364,226 @@ index 1f42ca3..26fd8d6 100644
 +    if answer != "yes":
 +        print("Aborted: reference.json unchanged.")
 +        return 0
-+    old_map[scene] = new_value
-+    section["scene_digests"] = old_map
++    section["scene_digests"] = {**old_digests, args.scene: new_value}
 +    _save_refs(refs)
-+    print(f"Updated '{mode}' scene_digests.{scene} in {REF_PATH}.")
++    print(f"Updated '{mode}' scene reference in {REF_PATH}.")
 +    return 0
 +
 +
  def cmd_ref(args):
      refs = _load_refs()
      if not args.update:
-@@ -630,6 +761,9 @@ def cmd_ref(args):
+@@ -630,6 +758,9 @@
          )
          return 1
  
-+    if getattr(args, "scene", None):
-+        return _ref_update_scene(args, refs)
++    if args.scene:
++        return _ref_update_scene(args)
 +
      mode = "sandbox" if args.sandbox else "pi"
      result = _latest_pi_result(
          args.stage, mode, allow_failed=args.allow_failed
-@@ -1395,6 +1529,8 @@ def cmd_pi_check(args):
+@@ -1388,6 +1519,33 @@
+     return [name.strip() for name in value.split(",") if name.strip()]
+ 
+ 
++def _run_scene_check(work, scene, ref_section, before_data, recording_before):
++    """T4 on a scene (OPT0): the scene digest against BEFORE and the reference."""
++    res = _run_sub(
++        [sys.executable, str(work / "tools" / "baseline.py"), "digest", "--scene", scene],
++        work,
++        timeout=240,
++    )
++    digest, _disabled, _labels = _parse_digest_out(res.stdout)
++    expected = []
++    before_value = (before_data or {}).get(f"scene_{scene}_digest")
++    ref_value = (ref_section.get("scene_digests") or {}).get(scene)
++    if before_value and not recording_before:
++        expected.append(("BEFORE", before_value))
++    if ref_value:
++        expected.append(("reference", ref_value))
++    lines = [res.stdout.strip() or res.stderr.strip()]
++    if res.returncode != 0 or digest is None:
++        ok = False
++    elif not expected:
++        ok = None
++        lines.append("NO REFERENCE (recorded only)")
++    else:
++        ok = all(digest == value for _name, value in expected)
++        lines.extend(f"expected ({name}): {value}" for name, value in expected)
++    return ok, "\n".join(lines), digest
++
++
+ def cmd_pi_check(args):
+     sandbox = args.sandbox
+     mode = "sandbox" if sandbox else "pi"
+@@ -1395,6 +1553,7 @@
      t_hash = _tuning_hash()
      online_mode = args.live or (args.soak is not None)
      result_values = {}
-+    scene = getattr(args, "scene", None)
-+    scene_value, scene_ok = None, True
++    scene_saved = None
  
      try:
          before_data = _read_before_snapshot(args.stage, mode)
-@@ -1568,6 +1704,49 @@ def cmd_pi_check(args):
+@@ -1568,6 +1727,16 @@
              )
              overall_ok = overall_ok and ok11
  
-+            if scene:
-+                tool = str(work / "tools" / "baseline.py")
-+                sc_res = _run_sub([sys.executable, tool, "digest", "--scene", scene], work)
-+                scene_value = _parse_digest_out(sc_res.stdout)[0]
-+                scene_good = sc_res.returncode == 0 and scene_value is not None
-+                if scene_value is not None:
-+                    result_values["scene_digests"] = {scene: scene_value}
-+                scene_ref, scene_from = None, "BEFORE"
-+                if not args.before and before_data:
-+                    scene_ref = (before_data.get("scene_digests") or {}).get(scene)
-+                if scene_ref is None:
-+                    scene_from = "reference.json"
-+                    scene_ref = (refs.get(mode, {}).get("scene_digests") or {}).get(scene)
-+                if scene_ref is not None:
-+                    scene_ok = scene_good and scene_value == scene_ref
-+                    results.append((f"T4 scene {scene}", scene_ok))
-+                    overall_ok = overall_ok and scene_ok
-+                    scene_note = f"expected {scene_from}: {scene_ref}"
-+                elif scene_good:
-+                    print(f"NO REFERENCE (recorded only) T4 scene {scene}")
-+                    scene_note = "NO REFERENCE (recorded only)"
-+                else:
-+                    scene_ok = False
-+                    results.append((f"T4 scene {scene}", False))
-+                    overall_ok = False
-+                    scene_note = "scene digest failed: " + sc_res.stderr.strip()[-300:]
-+                logs.append(
-+                    (
-+                        f"tools/baseline.py digest --scene {scene}",
-+                        f"{sc_res.stdout.strip()}\n{scene_note}",
-+                    )
++            if args.scene:
++                ok_s, out_s, scene_digest = _run_scene_check(
++                    work, args.scene, ref_sec, before_data, args.before
 +                )
-+                if args.timing:
-+                    tm_res = _run_sub(
-+                        [sys.executable, tool, "timing", "--scene", scene], work, timeout=900
-+                    )
-+                    logs.append(
-+                        (
-+                            f"tools/baseline.py timing --scene {scene} (information only)",
-+                            tm_res.stdout.strip() or tm_res.stderr.strip()[-300:],
-+                        )
-+                    )
++                result_values[f"scene_{args.scene}_digest"] = scene_digest
++                scene_saved = (ok_s, scene_digest)
++                results.append((f"T4 digest, scene {args.scene}", ok_s))
++                logs.append((f"tools/baseline.py digest --scene {args.scene}", out_s))
++                overall_ok = overall_ok and ok_s is not False
 +
              if args.timing:
                  ok5, out5, thr5, fail5 = _run_timing_check(work, refs)
                  if sandbox and not ok5:
-@@ -1656,6 +1835,13 @@ def cmd_pi_check(args):
+@@ -1590,6 +1759,33 @@
+                 thresholds_used.append(thr5)
+                 overall_ok = overall_ok and ok5
+ 
++            if args.scene and args.timing:
++                st_res = _run_sub(
++                    [
++                        sys.executable,
++                        str(work / "tools" / "baseline.py"),
++                        "timing",
++                        "--scene",
++                        args.scene,
++                    ],
++                    work,
++                    timeout=300,
++                )
++                st_out = st_res.stdout.strip() or st_res.stderr.strip()
++                logs.append(
++                    (
++                        f"tools/baseline.py timing --scene {args.scene} "
++                        "(information only)",
++                        st_out,
++                    )
++                )
++                st_effects, st_whole = _parse_timing_out(st_out)
++                if st_effects or st_whole:
++                    result_values[f"scene_{args.scene}_timing"] = {
++                        "effects_mean_ms": st_effects,
++                        "whole_pipeline_ms": st_whole,
++                    }
++
+     if args.before:
+         result_values.setdefault("tuning_hash", t_hash)
+         if not args.live and args.soak is None:
+@@ -1656,6 +1852,13 @@
          return 0 if overall_ok else 1
  
      _save_pi_result(args.stage, mode, overall_ok, result_values)
-+    if scene and scene_value is not None:
++    if scene_saved is not None:
 +        _save_pi_result(
 +            args.stage,
-+            f"{mode}_scene_{scene}",
-+            scene_ok,
-+            {"scene_digests": {scene: scene_value}},
++            f"{mode}_scene_{args.scene}",
++            scene_saved[0] is not False,
++            {"scene_digest": scene_saved[1], "tuning_hash": t_hash},
 +        )
      out_file = _append_stage_results(args.stage, section_md)
      print(f"Appended results to {out_file} ({final_status})")
      return 0 if overall_ok else 1
-@@ -1736,7 +1922,16 @@ def main():
+@@ -1667,6 +1870,12 @@
+ 
+     sub.add_parser("digest", help="275-frame pixel digest (Script C)")
+     sub.add_parser("timing", help="Per-effect and pipeline timing (Script B)")
++    for _name in ("digest", "timing"):
++        sub.choices[_name].add_argument(
++            "--scene",
++            choices=SCENES,
++            help="Use frames of a test scene instead of the gradient (OPT0)",
++        )
+ 
+     p_live = sub.add_parser("live", help="Live /state FPS/RSS/temp (Script A)")
+     p_live.add_argument("url", nargs="?", default="http://localhost:5000")
+@@ -1703,6 +1912,11 @@
+         help="Stage ID required with --update (e.g. Task0)",
+     )
+     p_ref.add_argument("--sandbox", action="store_true", help="Target sandbox section")
++    p_ref.add_argument(
++        "--scene",
++        choices=SCENES,
++        help="With --update: store the scene digest from the scene result file",
++    )
+ 
+     p_pi = sub.add_parser("pi-check", help="Run Pi verification suite (Plan 12.10)")
+     p_pi.add_argument("stage", help="Stage ID (e.g. E1, S6, Task0b)")
+@@ -1735,12 +1949,19 @@
+     p_pi.add_argument("--soak", type=float, default=None, help="Run T12 soak for N min")
      p_pi.add_argument("--sandbox", action="store_true", help="Sandbox mode (skip systemctl)")
      p_pi.add_argument("--url", default="http://localhost:5000", help="Booth base URL")
++    p_pi.add_argument(
++        "--scene",
++        choices=SCENES,
++        help="Also run the digest (and with --timing the timing) on a test scene",
++    )
  
-+    for name in ("digest", "timing", "pi-check", "ref"):
-+        sub.choices[name].add_argument(
-+            "--scene",
-+            choices=SCENE_CHOICES,
-+            help="Test scene: face (made by code) or real (clip in GB_SCENE_DIR)",
-+        )
-+
      args = parser.parse_args()
-+    if args.cmd == "pi-check" and args.scene and (args.live or args.soak is not None):
-+        parser.error("--scene cannot be combined with --live or --soak")
      if args.cmd == "pi-check" and args.label and not (args.live and args.diag):
          parser.error("--label requires pi-check --live --diag")
      if args.cmd == "pi-check" and args.diag and not args.live:
+         parser.error("--diag requires pi-check --live")
++    if args.cmd == "pi-check" and args.scene and (args.live or args.soak is not None):
++        parser.error("--scene cannot be combined with --live or --soak")
+     if args.cmd == "digest":
+         cmd_digest(args)
+     elif args.cmd == "timing":
 ```
 
+**Why the default path cannot move:** with no `--scene`, `source` is `None`, `frames` is the list the code builds today, and `len(frames)` is 8, so every digest, ledger and warm-up value and the layout of every output are unchanged. B17 is the one deliberate default change (timing seeds numpy per measured block).
+
 ### 2.3 Verification plan
-- **Mac (agent):**
-  - T1; default `digest` `d84ed20a07e6e5b9f6b05560`, `ledger` `0c768d564d82eac4623d2586`, `ledger --warmup` `52085fa024a839a02323b545` unchanged.
-  - `digest --scene face` and `timing --scene face` identical across two separate processes.
-  - The `real` code path proven on a **dummy clip made in `/tmp` from random noise** (not your clip), including `n % N` wrap.
-  - Negative tests: missing, empty, wrong-shaped, wrong-typed clip.
-  - B17: two `timing` runs give the same `packet_corruption` draw sequence.
-  - `_parse_timing_out` still parses a scene header.
-  - Scene compare logic (PASS, FAIL, `NO REFERENCE`) on a scratch copy of the repo; `ref --update ... --scene real` also only on that scratch copy, and the hash of the real `reference.json` is shown unchanged.
-  - Scene file name vs `.gitignore` check (item 4).
-  - `watchdog` passes; `tools/proof.py undefined` includes `record_scene.py`; T1 compiles it.
-- **Pi (you):** T1, T2, T4 (`26e04a98e011eb3979c89bfd`), T11, all through `pi-check OPT0 --scene real`; `digest --scene face` and `--scene real` twice each (same value both times); `timing --scene real`; live reading with `--diag`.
-- **Not run:** T5 against references (no effect code changes; information only), T6 as pass/fail (taken as the new live reference), anything that opens the content of your clip.
-- **Checked in the planning chat (15 Dec 2026), on a stub repo, not on your repo:** the diff applies with `git apply` to hash `b1ea60097df62336` and gives hash `30912a4ad977fa8a` (1,956 lines); default `digest` output byte-identical to the original; default `pi-check` output, stage text and result file identical to the original; `face` and `real` digests repeatable across processes; the frame fed to the pipeline is `clip[n % N]` for all 275 frames; seven negative clips give one message, exit 1, no traceback; B17 makes the `packet_corruption` draws identical across processes (the original differs); the timing parser ignores the scene line; `pi-check` scene step (recorded only, PASS, FAIL, failed run) and `ref --update --scene` (refusals, `no`, `yes`, only `scene_digests.real` added); `proof.py undefined` passes.
-- **Not checked yet:** the diff on your real repo (real `server.py`, `watchdog`, T1, T2, T11), anything on the Pi, your camera.
+- Mac (agent): T1; default `digest` `d84ed20a07e6e5b9f6b05560`, `ledger` `0c768d564d82eac4623d2586`, `ledger --warmup` `52085fa024a839a02323b545` unchanged against the BEFORE of the same machine; `digest --scene face` and `--scene real` identical across two separate processes (`real` on a **dummy noise clip made in `/tmp`**, not your clip); the negative clips; B17 shown; `watchdog` PASS; `tools/proof.py undefined` and the T1 compile scan on both tool files; `ref --update ... --scene` only on a scratch copy of the repo, and the SHA-256 of the real `reference.json` shown unchanged.
+- Pi (you): T1, T2, T4 (`26e04a98e011eb3979c89bfd`), T11; the scene row of `pi-check --scene real` (recorded only); `digest --scene face` and `--scene real` twice by hand (same line both times); timing on real frames; the live reading with `--diag`.
+- Not run: T6 as a pass/fail (the new run is taken as the new live reference), anything that opens the clip's content.
+
+**Already checked in the planning chat** (scratch repo with a stub booth: stub `server.py`, `state.py`, `core/pipeline.py`, overlays; the real `tools/proof.py`, the real `reference.json`; Python 3.12, NumPy 2.5.4; **not your repo, not the real pipeline**):
+- the diff applies cleanly to your `baseline.py` and reproduces the tested file;
+- default `digest` output old file versus new file: identical; default `timing` output format: identical;
+- `digest --scene face` and `--scene real` (dummy noise clip): same digest in two separate processes; the last line is `scene: <name>`;
+- seven negative clips (missing, empty file, text file, wrong shape, wrong dtype, zero frames, object array): each exits 1 with one line, no traceback;
+- B17: the old `timing` gives different random draws on two runs, the new one the same draws;
+- `timing --scene real`: the first 95 logged frames equal clip frames 0 to 94 (consecutive);
+- `pi-check --sandbox` with `--scene face`: BEFORE row INCONCLUSIVE (recorded only), AFTER row PASS against BEFORE, and FAIL after the stub booth was changed; the scene result file is separate from the normal one; `--scene` with `--live` is refused;
+- `ref --update OPT0 --scene face --sandbox`: refused when the latest scene run failed, aborted on any answer but `yes`, and after `yes` the only change in `reference.json` is the new key (the rest compared equal to your file); refused with `--include-live`; `proof.py undefined` PASS on both tool files; the recorder works from a copy.
+**Not checked:** the real `server.py` import chain and the real digests (the stub booth gives other values), `pi-check` T2 and T11 against real references, the Pi, your clip, your camera.
 
 ### 2.4 OWNER COMMANDS
-Run only after `accepted S7`, its merge, and `APPROVED OPT0`. Stop at the first unexpected result.
+Run only after `APPROVED OPT0`. The clip already exists on both machines (decision 10), so there is no recording step. Stop at the first unexpected result.
 
 **Mac: start**
 ```bash
 cd /Users/gelerli/Desktop/glitch-booth-git
-git switch dev && git pull --ff-only && git status -sb      # clean (docs/stages/OPT0.md may show)
+git switch dev && git pull --ff-only && git status -sb      # clean (docs/stages/OPT0.md may show); HEAD a034186 or later
 git tag pre-OPT0 && git push origin pre-OPT0
 git switch -c stage/OPT0
 git add docs/stages/OPT0.md && git commit -m "OPT0: proposal approved" && git push -u origin stage/OPT0
-shasum -a 256 tools/baseline.py tools/proof.py tuning.py      # recorded in the report; tuning 275a7e187eeade13
+shasum -a 256 tools/baseline.py tools/proof.py tuning.py      # b1ea60097df62336..., 0a5118c3ca6efdbb..., 275a7e187eeade13...
 venv/bin/python tools/baseline.py pi-check OPT0 --before --sandbox
 ```
-**Agent (after APPROVED OPT0, no git):** first applies the diff of section 2.2 (checks `shasum -a 256 tools/baseline.py` starts with `b1ea60097df62336`; if not, re-derives the diff and says so), writes `tools/record_scene.py` exactly as in 2.2, runs the tests of 2.3, then
+**Agent (after APPROVED OPT0, no git):** writes `tools/record_scene.py` exactly as in 2.2 and the `tools/baseline.py` diff of 2.2 on top of the current file, runs the tests of 2.3 (the real clip is not touched: it uses a dummy clip in `/tmp` and the code-made `face` scene), then
 ```bash
-venv/bin/python tools/baseline.py pi-check OPT0 --sandbox --scene face   # T1, T2, T4, T11 PASS; digests equal to BEFORE
-venv/bin/python tools/baseline.py watchdog                    # PASS
+venv/bin/python tools/baseline.py pi-check OPT0 --sandbox                  # T1, T2, T4, T11 PASS; digests equal to BEFORE
+venv/bin/python tools/baseline.py pi-check OPT0 --sandbox --scene face     # the scene row: PASS or NO REFERENCE (recorded only)
+venv/bin/python tools/baseline.py watchdog                                 # PASS
 ```
-and writes section 4 (report) with the exact `git diff` (added lines, plus every touched line outside new code).
+and writes section 4 (report) with the exact `git diff` (added lines, plus the one touched line `frames[i % 8]`).
 **Mac: review and commit**
 ```bash
 git diff --stat                                              # tools/baseline.py, tools/record_scene.py, docs/stages/OPT0.md only
 git add tools/baseline.py tools/record_scene.py docs/stages/OPT0.md
 git commit -m "OPT0: realistic scenes (face, real), clip recorder, B17" && git push
+# your clip on the Mac, one run through the tool (you, not the agent; no output of the pictures):
+venv/bin/python tools/baseline.py digest --scene real | head -1     # twice; the same line both times; write it down
 ```
-**Pi: BEFORE on dev**
+**Pi: BEFORE on dev** (the scene option does not exist on `dev`, so BEFORE is the usual one)
 ```bash
 cd ~/glitchbooth && git switch dev && git pull --ff-only && git status -sb    # clean
 sudo systemctl stop glitchbooth.service
@@ -544,17 +592,14 @@ mv docs/stages/OPT0.md /tmp/OPT0_before.md
 git fetch && git switch stage/OPT0 && git pull --ff-only
 cat /tmp/OPT0_before.md >> docs/stages/OPT0.md
 ```
-**Clip: already recorded and verified (15 Dec 2026).** Recorded on the Pi with a copy of the script before this stage, copied to the Mac, identical on both: sha256 `1e6b67e8d6c1c7ebd055f6f0afa2fb1ac89ed38a3681d70a6ae6be1a4aa6e3af`, shape `(120, 480, 640, 3)`, `uint8`, 110,592,128 bytes, in `~/glitchbooth-scenes/` on both machines. Frame gaps and failed reads were not recorded (accepted). `tools/record_scene.py` stays in the repo for future recordings. Once, on the Mac:
-```bash
-tmutil addexclusion ~/glitchbooth-scenes      # keep the clip out of Time Machine
-```
 **Pi: AFTER**
 ```bash
-LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT0 --scene real
-# expected: T1, T2, T4 digest 26e04a98e011eb3979c89bfd, T11 PASS; scene real: digest recorded (NO REFERENCE, no BEFORE scene in this stage)
+LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT0 --timing --scene real
+# expected: T1, T2, T4 digest 26e04a98e011eb3979c89bfd, T11 PASS (the stage changes no booth code);
+#           "INCONCLUSIVE T4 digest, scene real" with the line NO REFERENCE (recorded only) (the first run has nothing to compare with);
+#           the scene timing block marked "(information only)": the first per-effect milliseconds on real frames
 for i in 1 2; do LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py digest --scene face | head -1; done   # the same line twice
-for i in 1 2; do LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py digest --scene real | head -1; done   # the same line twice; write it down
-LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py timing --scene real                                    # per-effect ms on real frames
+for i in 1 2; do LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py digest --scene real | head -1; done   # the same line twice; equal to the pi-check line; write it down
 ```
 **Pi: live reference and the zero-code residual-gap snapshot** (same run; service started, one preview tab, all knobs as the tool asks)
 ```bash
@@ -569,14 +614,15 @@ Paste what you want to keep into section 7 of this file (never separate `.txt` f
 ```bash
 git add docs/stages/OPT0.md && git commit -m "OPT0: Pi results" && git push origin stage/OPT0
 ```
-**After `accepted OPT0` (Mac):**
+**After `accepted OPT0` (Mac)**
 ```bash
-scp glitchbooth@<pi-address>:~/glitchbooth/docs/stages/.pi_result_pi_scene_real_OPT0.json docs/stages/
-scp glitchbooth@<pi-address>:~/glitchbooth/docs/stages/.pi_result_pi_OPT0.json docs/stages/     # the live reading
-venv/bin/python tools/baseline.py ref --update OPT0 --include-live      # shows its diff; type yes
-venv/bin/python tools/baseline.py ref --update OPT0 --scene real        # shows its diff; type yes
+# bring both result files of the Pi (the live run is the last pi-check there; the scene file is separate and is not overwritten)
+scp 'glitchbooth@<pi-address>:~/glitchbooth/docs/stages/.pi_result_pi_*OPT0.json' docs/stages/
+venv/bin/python tools/baseline.py ref --update OPT0 --scene real            # shows scene_digests.real <null> -> <digest>; type yes
+venv/bin/python tools/baseline.py ref --update OPT0 --include-live          # shows the live diff only (8.36 -> the new numbers); type yes
+git add docs/baseline/reference.json && git commit -m "OPT0: scene and live references" && git push
 ```
-Then 13.1 steps 9 to 12. (If you already have your own way of bringing the live file over, keep it.)
+then 13.1 steps 9 to 12 (prompt F, merge, sync). A second `pi-check <ID> --scene real` on the Pi in any later stage now compares with this reference.
 
 ### 2.5 Rollback
 Before merge: `git switch dev` on either machine. After merge: `git revert --no-edit pre-OPT0..dev`, push, `git pull --ff-only` on the Pi. The stage changes only tools and one new tool file, so the booth never needs a restart for it. The clip and `reference.json` keys (new, optional) are harmless if the tool is reverted.
@@ -589,10 +635,12 @@ Before merge: `git switch dev` on either machine. After merge: `git revert --no-
 | R-3 | The clip is not representative (one person, one background) | Medium | `face` scene as a second view; re-record at the event |
 | R-4 | The tool change breaks `pi-check` or `ref` | Low | add-on-top rule, default path tested, `watchdog` and all existing commands re-run |
 | R-5 | The clip leaks (git, iCloud, Time Machine) | Low | recorder refuses to write inside the repo; folder outside; exclusions are yours |
-| R-6 | `docs/PLAN.md` still says "two tool files only" | Certain | update the plan (section 8) |
-| R-7 | `dev` has no `--scene`, so OPT0 has no BEFORE scene digest and the scene compare cannot run in this stage | Certain | scene digest recorded as the first reference (`ref --update OPT0 --scene real`); the compare works from OPT2 on |
+| R-6 | `docs/PLAN.md` still says "two tool files only" | Done by the owner, 16 Dec | check only (section 8) |
+| R-7 | The first scene digest has no BEFORE (the option does not exist on `dev`) | Certain | recorded only; determinism shown by two hand runs; the reference is set after acceptance |
+| R-8 | The Pi result files are not on the Mac when `ref --update` runs | Medium | the explicit `scp` line in 2.4; the tool refuses and prints the path when the file is missing |
+| R-9 | The stub-booth tests do not cover the real pipeline | Certain | the default path is unchanged by construction (2.2); Pi T4 and T11 against the real references |
 
-**Decided (15 Dec 2026):** see section 1; A (scene BEFORE/AFTER compare) and B (touch line 148) approved. **Recommended defaults still open:** none.
+**Decided (15 and 16 Dec 2026):** see section 1. **Open:** none.
 
 ## 3. Review (second agent)
 
@@ -606,8 +654,5 @@ Before merge: `git switch dev` on either machine. After merge: `git revert --no-
 
 ## 8. Acceptance (owner; agent drafts)
 Date, accepted references (live reference, `scene_digests.real`), waivers, follow-ups.
-**Plan updates for the owner exception (D88, 15 Dec 2026):** **D88** in section 8 Decisions ("`tools/record_scene.py` is a third tool file by owner exception: it records the real test clip and is kept for later; D54 otherwise stands"); amend D54 where it is quoted: "Decided and in force" line (two tool files only), section 3.1 layout (`tools/ baseline.py proof.py`, and the mermaid box `tools/`), 12.0 rule 5, 13.4 review checklist ("no new test file"), and Part 0 rule 8 in section 15's copy and in Appendix C (and your local `AGENTS.md`), where "at most one extra file" already covers it once named. Also section 12.6/Appendix B if a new tool command is listed; the S12 docs tool listing.
+**Plan updates for the owner exception (D88; done by the owner on 16 Dec 2026, check only):** **D88** in section 8 Decisions ("`tools/record_scene.py` is a third tool file by owner exception: it records the real test clip and is kept for later; D54 otherwise stands"); amend D54 where it is quoted: "Decided and in force" line (two tool files only), section 3.1 layout (`tools/ baseline.py proof.py`, and the mermaid box `tools/`), 12.0 rule 5, 13.4 review checklist ("no new test file"), and Part 0 rule 8 in section 15's copy and in Appendix C (and your local `AGENTS.md`), where "at most one extra file" already covers it once named. Also section 12.6/Appendix B if a new tool command is listed; the S12 docs tool listing.
 Other plan sections made stale: 8b backlog (B17 done), 11 roadmap (OPT0 done), 12.9 row, 8a progress; `docs/BASELINE.md` (How to use: `--scene`).
-- D88 as written in section 1, decision 5; Part 0 rule 8 note.
-- 8b backlog: B17 done. The one-time `ref --update --include-timing` after seeding is **not** part of OPT0 (decision 4, D69).
-- `docs/PLAN.md` "two tool files only" updated (R-6).
