@@ -21,7 +21,7 @@
 2. **Add on top of what is there.** The base is `dev` after the S7 merge. Every earlier change in `tools/baseline.py` and `tools/proof.py` (S7 `watchdog`, Task 0 to 0g, `pi-check`, `ref`, `--diag`, and later stages) stays byte-for-byte; OPT0 only adds. The agent records the hash of the file it starts from and reports every touched line outside new code.
 3. The real clip is recorded with `tools/record_scene.py`, stored **outside the repo** (`~/glitchbooth-scenes/`), and never committed, never in iCloud or Time Machine. The agent may run the tool on it and sees only digest and timing lines; it never opens the file.
 4. B17 (timing seeding) is included. No timing reference update in this stage.
-5. **Owner exception to D54 (two tool files only):** `tools/record_scene.py` is a third tool file, kept in the repo because it will be useful again (Part 0 rule 8 allows one extra file when the proposal asks and the owner approves). Record it as D82 in the plan (see section 8).
+5. **Owner exception to D54 (two tool files only):** `tools/record_scene.py` is a third tool file, kept in the repo because it will be useful again (Part 0 rule 8 allows one extra file when the proposal asks and the owner approves). Recorded as D88 in the plan (see section 8).
 6. Code-made scene, tool, references: may be tracked. The clip: never.
 
 ## 2. Proposal
@@ -288,5 +288,5 @@ Before merge: `git switch dev` on either machine. After merge: `git revert --no-
 
 ## 8. Acceptance (owner; agent drafts)
 Date, accepted references (live reference, `scene_digests.real`), waivers, follow-ups.
-**Plan updates for the owner exception (D82, 15 Dec 2026):** add **D82** to section 8 Decisions ("`tools/record_scene.py` is a third tool file by owner exception: it records the real test clip and is kept for later; D54 otherwise stands"); amend D54 where it is quoted: "Decided and in force" line (two tool files only), section 3.1 layout (`tools/ baseline.py proof.py`, and the mermaid box `tools/`), 12.0 rule 5, 13.4 review checklist ("no new test file"), and Part 0 rule 8 in section 15's copy and in Appendix C (and your local `AGENTS.md`), where "at most one extra file" already covers it once named. Also section 12.6/Appendix B if a new tool command is listed; the S12 docs tool listing.
+**Plan updates for the owner exception (D88, 15 Dec 2026):** **D88** in section 8 Decisions ("`tools/record_scene.py` is a third tool file by owner exception: it records the real test clip and is kept for later; D54 otherwise stands"); amend D54 where it is quoted: "Decided and in force" line (two tool files only), section 3.1 layout (`tools/ baseline.py proof.py`, and the mermaid box `tools/`), 12.0 rule 5, 13.4 review checklist ("no new test file"), and Part 0 rule 8 in section 15's copy and in Appendix C (and your local `AGENTS.md`), where "at most one extra file" already covers it once named. Also section 12.6/Appendix B if a new tool command is listed; the S12 docs tool listing.
 Other plan sections made stale: 8b backlog (B17 done), 11 roadmap (OPT0 done), 12.9 row, 8a progress; `docs/BASELINE.md` (How to use: `--scene`).
