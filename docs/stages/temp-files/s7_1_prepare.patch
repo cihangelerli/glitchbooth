@@ -1,0 +1,139 @@
+diff --git a/server.py b/server.py
+index 65686a3..99f2bb2 100644
+--- a/server.py
++++ b/server.py
+@@ -2720,9 +2720,6 @@ for _name, _ok in (
+ RESCUE_REASONS = ("exit_to_terminal", "signal")
+ 
+ _shutdown_lock = threading.Lock()
+-SHUTDOWN_REASON = None  # the first request wins
+-SHUTDOWN_DETAIL = ""
+-EXIT_CODE = 0
+ PENDING_POWER_ACTION = None  # "poweroff" | "reboot" | "service_disabled"
+ _signal_received = None
+ _sequence_done = False
+@@ -2732,10 +2729,13 @@ PROCESS_STARTED = time.monotonic()
+ 
+ def request_shutdown(reason, exit_code=0, detail=""):
+     # Callable from any thread, any number of times. The first reason wins.
+-    global SHUTDOWN_REASON, SHUTDOWN_DETAIL, EXIT_CODE
+     with _shutdown_lock:
+-        if SHUTDOWN_REASON is None:
+-            SHUTDOWN_REASON, SHUTDOWN_DETAIL, EXIT_CODE = reason, detail, exit_code
++        if shared_state.SHUTDOWN_REASON is None:  # the first request wins
++            (
++                shared_state.SHUTDOWN_REASON,
++                shared_state.SHUTDOWN_DETAIL,
++                shared_state.EXIT_CODE,
++            ) = (reason, detail, exit_code)
+     SHUTDOWN_EVENT.set()
+ 
+ 
+@@ -2951,40 +2951,41 @@ def run_shutdown_sequence(budget=None):
+     global _sequence_done
+     with _sequence_lock:
+         if _sequence_done:
+-            return EXIT_CODE
++            return shared_state.EXIT_CODE
+         _sequence_done = True
+     budget = SHUTDOWN_JOIN_BUDGET if budget is None else budget
+     started = time.monotonic()
+     logger.info(
+         "[SHUTDOWN] Reason: %s%s%s",
+-        SHUTDOWN_REASON or "unknown",
++        shared_state.SHUTDOWN_REASON or "unknown",
+         f" (signal {_signal_received})" if _signal_received else "",
+-        f" - {SHUTDOWN_DETAIL}" if SHUTDOWN_DETAIL else "",
++        f" - {shared_state.SHUTDOWN_DETAIL}" if shared_state.SHUTDOWN_DETAIL else "",
+     )
+-    if SHUTDOWN_REASON == "fault":
+-        _record_fault(SHUTDOWN_REASON, SHUTDOWN_DETAIL)
++    if shared_state.SHUTDOWN_REASON == "fault":
++        _record_fault(shared_state.SHUTDOWN_REASON, shared_state.SHUTDOWN_DETAIL)
+     for label, step in _shutdown_steps():
+         left = budget - (time.monotonic() - started)
+         try:
+             step(max(0.2, left))
+         except Exception:
+             logger.exception("[SHUTDOWN] Step '%s' failed", label)
+-    if SHUTDOWN_REASON in RESCUE_REASONS:
++    if shared_state.SHUTDOWN_REASON in RESCUE_REASONS:
+         try:
+             _terminal_rescue()
+         except Exception:
+             logger.exception("[SHUTDOWN TTY RESCUE] Terminal rescue routine failed")
+     else:
+         logger.info(
+-            "[SHUTDOWN] No terminal rescue needed for reason '%s'", SHUTDOWN_REASON
++            "[SHUTDOWN] No terminal rescue needed for reason '%s'",
++            shared_state.SHUTDOWN_REASON,
+         )
+     logger.info(
+         "[SYSTEM EXIT] Teardown complete in %.1f s, exit code %d",
+         time.monotonic() - started,
+-        EXIT_CODE,
++        shared_state.EXIT_CODE,
+     )
+     shutdown_logging()
+-    return EXIT_CODE
++    return shared_state.EXIT_CODE
+ 
+ 
+ def sd_notify(message):
+@@ -3020,7 +3021,8 @@ def _hard_exit(code):
+         "[HEALTH] The shutdown did not complete; ending the process with code %d", code
+     )
+     _record_fault(
+-        SHUTDOWN_REASON or "fault", SHUTDOWN_DETAIL or "shutdown did not complete"
++        shared_state.SHUTDOWN_REASON or "fault",
++        shared_state.SHUTDOWN_DETAIL or "shutdown did not complete",
+     )
+     try:
+         fault_file = _log_state.get("fault_file")
+@@ -3122,7 +3124,7 @@ class HealthMonitor(threading.Thread):
+                 self._fault_requested_at
+                 and self.clock() - self._fault_requested_at > max(1.0, HARD_EXIT_GRACE)
+             ):
+-                self.hard_exit(EXIT_CODE or 1)
++                self.hard_exit(shared_state.EXIT_CODE or 1)
+             return
+         if pending_power_action():
+             return  # a power action is on its way; threads may legitimately be stopping
+diff --git a/state.py b/state.py
+index 2d1f312..298bb4b 100644
+--- a/state.py
++++ b/state.py
+@@ -30,6 +30,8 @@ Two kinds of names live here:
+    last_frame_time              camera loop (hw_state_lock)        camera_is_fresh, /state
+    capture_lock_until           frame loop, reset_to_live          frame loop
+    PREVIOUS_FAULT               _load_previous_fault (start-up)    /api/health
++   SHUTDOWN_REASON, _DETAIL     request_shutdown                   shutdown sequence, health
++   EXIT_CODE                    request_shutdown                   shutdown sequence, health
+ 
+ server.py must have set OMP_NUM_THREADS and cv2.setNumThreads(1) before it imports this module
+ (numpy is imported here); it does, at the top of the file.
+@@ -150,6 +152,10 @@ FRAME_ID = 0
+ 
+ PREVIOUS_FAULT = None  # the fault record of the previous run, loaded at start
+ 
++SHUTDOWN_REASON = None  # why the booth is stopping; the first request wins
++SHUTDOWN_DETAIL = ""
++EXIT_CODE = 0
++
+ # Heartbeats: one float assignment each, written by the thread they describe.
+ LOOP_HEARTBEAT = None
+ CAMERA_HEARTBEAT = None
+diff --git a/tools/proof.py b/tools/proof.py
+index a516496..2cd4147 100644
+--- a/tools/proof.py
++++ b/tools/proof.py
+@@ -64,6 +64,9 @@ REBOUND_SHARED_NAMES = {
+     "last_frame_time",
+     "capture_lock_until",
+     "PREVIOUS_FAULT",
++    "SHUTDOWN_REASON",
++    "SHUTDOWN_DETAIL",
++    "EXIT_CODE",
+     "FEED_ENABLED",
+ }
+ 
