@@ -64,6 +64,9 @@ REBOUND_SHARED_NAMES = {
     "last_frame_time",
     "capture_lock_until",
     "PREVIOUS_FAULT",
+    "SHUTDOWN_REASON",
+    "SHUTDOWN_DETAIL",
+    "EXIT_CODE",
     "FEED_ENABLED",
 }
 

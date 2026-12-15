@@ -30,6 +30,8 @@ Two kinds of names live here:
    last_frame_time              camera loop (hw_state_lock)        camera_is_fresh, /state
    capture_lock_until           frame loop, reset_to_live          frame loop
    PREVIOUS_FAULT               _load_previous_fault (start-up)    /api/health
+   SHUTDOWN_REASON, _DETAIL     request_shutdown                   shutdown sequence, health
+   EXIT_CODE                    request_shutdown                   shutdown sequence, health
 
 server.py must have set OMP_NUM_THREADS and cv2.setNumThreads(1) before it imports this module
 (numpy is imported here); it does, at the top of the file.
@@ -149,6 +151,10 @@ SYSTEM_TELEMETRY = {"ip": "0.0.0.0", "cpu_temp": "N/A", "memory_rss_mb": -1}
 FRAME_ID = 0
 
 PREVIOUS_FAULT = None  # the fault record of the previous run, loaded at start
+
+SHUTDOWN_REASON = None  # why the booth is stopping; the first request wins
+SHUTDOWN_DETAIL = ""
+EXIT_CODE = 0
 
 # Heartbeats: one float assignment each, written by the thread they describe.
 LOOP_HEARTBEAT = None
