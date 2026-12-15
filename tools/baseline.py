@@ -293,6 +293,47 @@ def _ledger_warmup():
     print("warmup frames 12 pixel digest", digest.hexdigest()[:24])
 
 
+def cmd_watchdog(_args):
+    """Fake a hung core loop: the monitor must ask for a restart and keep the reason.
+
+    Nothing is restarted: the clock, the forced exit, os._exit, the log shutdown and the
+    fault record writer are all replaced by fakes.
+    """
+    os.environ.setdefault("LOG_DIR", "/tmp/gb_check")
+    _ensure_repo_on_path()
+    import ops.health as health
+    import ops.shutdown as shutdown
+    import state
+
+    now = [1000.0]
+    exits, saved = [], []
+    state.LOOP_HEARTBEAT = now[0] - 60.0
+    monitor = health.HealthMonitor(hard_exit=exits.append, clock=lambda: now[0])
+    monitor.check_once()
+    asked = (state.SHUTDOWN_REASON, state.EXIT_CODE, state.SHUTDOWN_DETAIL)
+    now[0] += health.HARD_EXIT_GRACE + 1.0
+    monitor.check_once()
+
+    health._record_fault = lambda reason, detail: saved.append((reason, detail))
+    health.shutdown_logging = lambda: None
+    health._log_state = {}
+    health.os._exit = lambda code: None
+    health._hard_exit(1)
+
+    detail = "core loop has not completed a pass for 60 s"
+    ok = (
+        asked == ("fault", 1, detail)
+        and shutdown.SHUTDOWN_EVENT.is_set()
+        and exits == [1]
+        and saved == [("fault", detail)]
+    )
+    print("restart request:", asked)
+    print("forced exit codes:", exits, " saved fault:", saved)
+    print("PASS watchdog" if ok else "FAIL watchdog")
+    if not ok:
+        sys.exit(1)
+
+
 def cmd_ledger(args):
     if args.warmup:
         _ledger_warmup()
@@ -1632,6 +1673,8 @@ def main():
     p_live.add_argument("seconds", nargs="?", type=float, default=60.0)
     p_live.add_argument("--raw", action="store_true", help="Print /state JSON once")
 
+    sub.add_parser("watchdog", help="Fake a hung booth (sandbox only, no restart)")
+
     p_ledger = sub.add_parser("ledger", help="L0 effects-ledger equivalence checks")
     p_ledger.add_argument(
         "--warmup", action="store_true", help="12-frame warmup digest at knobs=1023"
@@ -1706,6 +1749,8 @@ def main():
         cmd_live(args)
     elif args.cmd == "ledger":
         cmd_ledger(args)
+    elif args.cmd == "watchdog":
+        cmd_watchdog(args)
     elif args.cmd == "ref":
         sys.exit(cmd_ref(args))
     elif args.cmd == "pi-check":
