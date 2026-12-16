@@ -1,7 +1,7 @@
 # Glitch Booth: server.py split and effects line — plan v6
 
 Status: **APPROVED** (`APPROVED SPLIT-PLAN`, 8 Nov 2026); the v5 workflow (one tracked record per stage) was agreed in chat on 9 Dec 2026. The v6 correction to BEFORE result recording was approved on 13 Dec 2026. This document changes no project file by itself.
-Last updated: 13 Dec 2026. Replaces v2.4 (26 Nov to 8 Dec) and everything before it. The version number moves with future changes (v7, ...); the file name carries no date.
+Last updated: 16 Dec 2026. Replaces v2.4 (26 Nov to 8 Dec) and everything before it. The version number moves with future changes (v7, ...); the file name carries no date.
 Basis: the code and the records of 9 Dec 2026 (`dev` after OPT1 and ENV1), the consolidated stage files in `docs/stages/`, and the reports of other agents kept as local inputs (section 16).
 
 ---
@@ -29,7 +29,7 @@ no Markdown sidecar and AFTER does not fold or duplicate BEFORE text. Before
 changing branches, the owner preserves that stage-file change and ensures it
 is present on `stage/<ID>`.
 
-### Where things stand (15 Dec 2026)
+### Where things stand (16 Dec 2026)
 
 | Done and accepted                                                                               | Date                     | Notes                                                                                  |
 | ----------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------- |
@@ -46,10 +46,11 @@ is present on `stage/<ID>`.
 | **DISP2** (dirty-region redraw on retained canvas, P1R)                                         | Dec                      | `docs/stages/DISP2.md`; `8.85 / 14.97` fps                                             |
 | **S6** hardware + sysinfo (`hardware/camera.py`, `hardware/knobs.py`, `ops/sysinfo.py`)         | 14 Dec                   | `docs/stages/S6.md`; `server.py` 4,399 → 4,000 lines                                   |
 | **S7** ops (`ops/shutdown.py`, `ops/health.py`, `ops/power.py`, `current_notice` in `ops/notice.py`) | 15 Dec                   | `docs/stages/S7.md`; `server.py` 4,000 → 3,385 lines                                   |
+| **OPT0** (realistic scenes `--scene face\|real`, `tools/record_scene.py`, B17)                      | 16 Dec                   | `docs/stages/OPT0.md`; Pi `real` digest `59ec3628338bb6a400cbebd5`; live ref `8.99 / 14.97` fps |
 
 **Waiting (section 11):** OPT2 (Melt), Tier B and weakening, S8 to S13, B-items, the cost re-run with realistic scenes. (**Cancelled:** Task 0h.)
 
-**Facts to verify at the start of a session** (read-only commands): `git log --oneline -5` and `git status -sb` on both machines; `sha256sum tuning.py` (hash `275a7e187eeade13` since CostRecal); references in `docs/baseline/reference.json` (Pi pixel digest `26e04a98e011eb3979c89bfd`, ledger `0c768d564d82eac4623d2586`, warm-up `ba3557c4f70739fcfbb01e30`; sandbox digest `d84ed20a07e6e5b9f6b05560`). Python: Mac `venv/bin/python` (3.14.6, NumPy 2.4.4; never `.venv`); Pi `.venv/bin/python` (3.13.5, `opencv-python-headless` 5.0.0.93, `pygame-ce` 2.5.8, NumPy 2.2.4).
+**Facts to verify at the start of a session** (read-only commands): `git log --oneline -5` and `git status -sb` on both machines; `sha256sum tuning.py` (hash `275a7e187eeade13` since CostRecal); references in `docs/baseline/reference.json` (Pi pixel digest `26e04a98e011eb3979c89bfd`, `scene_digests.real` `59ec3628338bb6a400cbebd5`, ledger `0c768d564d82eac4623d2586`, warm-up `ba3557c4f70739fcfbb01e30`, live `8.99 / 14.97` fps; sandbox digest `d84ed20a07e6e5b9f6b05560`). Python: Mac `venv/bin/python` (3.14.6, NumPy 2.4.4; never `.venv`); Pi `.venv/bin/python` (3.13.5, `opencv-python-headless` 5.0.0.93, `pygame-ce` 2.5.8, NumPy 2.2.4).
 
 ### Who does what
 
@@ -608,6 +609,8 @@ Task 0 to 0e (tools, `pi-check`, `ref`, static checks): done and committed 29 to
 
 Facts after S7: `server.py` 3,385 lines (SHA-256 starting `87321e72366be7a0`), `state.py` 164 lines (`3a1aa59b06928dc3`), `ops/shutdown.py` 285 lines (`24e7d5894820df3f`), `ops/health.py` 293 lines (`77a1c5c27afa692a`), `ops/power.py` 123 lines (`26e254c501c6e31a`), `ops/notice.py` 52 lines (`a1c7f6074f87ad3f`).
 
+**OPT0 accepted 16 Dec 2026** (`docs/stages/OPT0.md`): added `--scene face|real` to `tools/baseline.py` (`digest`, `timing`, `pi-check`, `ref`), B17 timing seeding (`np.random.seed(11)` in `timed()`), and `tools/record_scene.py` (D88). Pi offline T1/T2/T4 (`26e04a98e011eb3979c89bfd`)/T11/T5 (`71.85 / 83.48` ms) PASS; `digest --scene real` = `59ec3628338bb6a400cbebd5` (stored in `reference.json`); `timing --scene real` `82.13 / 84.23` ms (info only); live reference updated (`8.99 / 14.97` fps, RSS `313.12 / 324.44` MB, temp `64.2 / 58.2` C).
+
 ## 8b. Backlog (outside the split, found while working; each needs its own proposal and approval)
 
 | ID  | Item                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Status                                                                                                 |
@@ -639,7 +642,7 @@ B12 notes (your answers of 15 Nov; they can change before the work starts):
 
 F1 notes (B2): `get_actual_ip()` only reads the local interface address through a UDP connect that sends nothing, and the system monitor already refreshes it every 2 seconds, so reading it costs nothing. It proves a network address, not internet access. `NETWORK_OFFLINE` (an event that already exists) is set when an upload or print fails for network reasons and cleared when one succeeds; it reflects real cloud reachability but only changes when something is attempted. An active probe every couple of minutes (one short connection to the upload host) is the only way to get a fresh answer without waiting for a capture. F1 is its own small batch (own branch) that touches pygame_display.py and adds one probe thread. Design rule: no new rebound names. The probe result is kept in an `Event` (like `NETWORK_OFFLINE`) or an in-place dict, so the display can read it through the facade without forwarding. Its probe constants went into `settings.py` as planned; the label text, colours and position are in `pygame_display.py` next to its other screen constants (that file keeps its own settings block until it is merged or removed). Refinement found while building it: the existing `NETWORK_OFFLINE` flag is set by any unconfirmed upload (even a rejected key) and cleared only by a later success, so the probe decides the mark and a failed upload only triggers an immediate probe.
 
-**B17 (8 Dec 2026, from ENV1):** `tools/baseline.py timing` does not seed numpy's global random generator, so stochastic effects (`packet_corruption`) vary between runs on identical code. Fix at the next tool touch: seed it as the digest does, or judge such effects by the median of several runs; after seeding, a one-time `ref --update --include-timing` is needed.
+**B17 (8 Dec 2026, from ENV1; done in OPT0, 16 Dec 2026):** `tools/baseline.py timing` did not seed numpy's global random generator, so stochastic effects (`packet_corruption`) varied between runs on identical code. Fixed in OPT0 (`np.random.seed(11)` in `timed()`); the timing reference was intentionally left unchanged (D69).
 
 ### B8 and B11 in plain words (decide when the plan says; the agent never decides them)
 
@@ -657,15 +660,14 @@ Checkpoint A was run in pieces. Settled: the effects line is merged (22 Nov); th
 
 ## 11. Roadmap (9 Dec 2026): what is done and what comes next
 
-**Done and accepted:** Task 0 to 0g, E1, CostRecal, Diag0, E2, OPT1, ENV1, PERF-E6, DISP0, DISP1, DISP2, S6, S7 (table in "Read this first"; Task 0h cancelled).
+**Done and accepted:** Task 0 to 0g, E1, CostRecal, Diag0, E2, OPT1, ENV1, PERF-E6, DISP0, DISP1, DISP2, S6, S7, OPT0 (table in "Read this first"; Task 0h cancelled).
 
 **Two lanes in parallel (merge windows, Read first and 16.3; merge window open after S6)**
 | Lane E (effects, tuning, tools) | Lane S (the split) |
 |---|---|
 | OPT2: Melt (A2, A2b), pixel-identical | S8 booth lower (B11 later); B10 is its own step after S7, timing not yet decided |
-| a realistic-scene option in `tools/baseline.py` (additive; default scenes unchanged) | **Checkpoint B**, go/no-go for S9, **S9** booth upper (T12 soak before it is accepted), S10 web, S11 live-feed switch (B8 after B7 and S9) |
-| Tier B and weakening (W1 to W4, owner's choice), then **one cost re-run** with realistic scenes | |
-| timing seeding fix (B17), small tool follow-ups | small items B5, B6, B7 (after S9), B9 cleanup |
+| Tier B and weakening (W1 to W4, owner's choice), then **one cost re-run** with realistic scenes | **Checkpoint B**, go/no-go for S9, **S9** booth upper (T12 soak before it is accepted), S10 web, S11 live-feed switch (B8 after B7 and S9) |
+| small tool follow-ups (OPT0 and B17 done) | small items B5, B6, B7 (after S9), B9 cleanup |
 
 **Then:** **S12** documentation (section 14) and **S13** open-sourcing preparation (14.5), after the split and the effects tuning are finished (D52).
 
@@ -696,7 +698,7 @@ The **pixel digest** is a fingerprint of what the whole effect pipeline produces
 | **Whole pipeline (script B)** | all knobs 1023: mean 86.57 ms (p95 87.70, max 94.37), at most 11.6 fps; all 512: mean 56.27 ms; all 0: mean 0.73 ms. Sum of single effects at max + CRT + moire: 75.27 ms                                                                                                          |
 | **Live reading (script A)**   | taken 1 Dec 2026 on E1 (same-day pre-E1 values within 1 MB and 0.5 %): FPS max 5.50 / idle 14.90, RSS max 331.14 MB / idle 331.55 MB, temperature max 62.0 C / idle 59.8 C. Note: RSS can differ by 25 MB between days on the same code, so compare same-day paired readings (D61) |
 
-**References updated 6 Dec 2026 (CostRecal):** Pi `tuning.py` hash `275a7e187eeade13`; ledger digest `0c768d564d82eac4623d2586` (warm-up `ba3557c4f70739fcfbb01e30` and pixel digest unchanged); the timing reference stays the 22 Nov table (D69: `ref --update` must not ratchet it); live reference stays the E1 values (FPS 5.50 / 14.90, RSS 331 MB).
+**References updated 6 Dec 2026 (CostRecal) and 16 Dec 2026 (OPT0):** Pi `tuning.py` hash `275a7e187eeade13`; ledger digest `0c768d564d82eac4623d2586` (warm-up `ba3557c4f70739fcfbb01e30` and pixel digest unchanged); the timing reference stays the 22 Nov table (D69: `ref --update` must not ratchet it); OPT0 added `scene_digests.real` `59ec3628338bb6a400cbebd5` and updated the live reference to FPS 8.99 / 14.97, RSS 313.12 / 324.44 MB, temp 64.2 / 58.2 C (E1 was 5.50 / 14.90, DISP1 was 8.36 / 14.95).
 
 Per-effect timing (milliseconds per call, 80 frames, effect code only; `knob` is the knob the effect is on):
 
@@ -794,6 +796,7 @@ Command `python3 tools/baseline.py live` (the script is the `live` subcommand of
 
 | Item                        | Date        | Tag / commit      | `tuning.py` hash   | Pixel digest                                                        | Effects sum / whole pipeline at max (ms)                         | FPS at max / idle          | RSS / temperature at max | Notes                                                                                                                                                                                                          |
 | --------------------------- | ----------- | ----------------- | ------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OPT0 accepted**           | 16 Dec 2026 | `stage/OPT0`      | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd`                                          | 71.85 / 83.48 (default); 82.13 / 84.23 (`--scene real`, info only) | 8.99 / 14.97               | 313.12 MB / 64.2 C       | Realistic scenes (`--scene face\|real`) and B17 timing seeding in `tools/baseline.py`, `tools/record_scene.py` (D88); Pi `scene_digests.real` `59ec3628338bb6a400cbebd5` and live reference updated.              |
 | **S7 accepted**             | 15 Dec 2026 | `stage/S7`        | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd`                                          | not measured in this stage (effect code unchanged)               | not measured in this stage | not measured in this stage | Ops split (`ops/shutdown.py`, `ops/health.py`, `ops/power.py`, `current_notice` + `MSG_CAMERA` in `ops/notice.py`, `SHUTDOWN_REASON`/`SHUTDOWN_DETAIL`/`EXIT_CODE` to `state.py`), `server.py` 4,000 to 3,385 lines, Pi offline T1/T4/T11 PASS with the T2 waiver (load order only), `watchdog` subcommand added, Pi manual checks 7/7 PASS. |
 | **ENV1 accepted**           | 8 Dec 2026  | `dev`             | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd`                                          | 72.80 / 84.23 and 72.19 / 83.29 (two runs; before 71.40 / 82.92) | 5.83 / see stage file      | see stage file           | one OpenCV headless 5.0.0.93, one pygame-ce 2.5.8; owner waiver for `packet_corruption` (2.11 and 1.97 ms against a 1.86 ms limit)                                                                             |
 | **OPT1 accepted**           | 8 Dec 2026  | `dev` (`ba5ab14`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd`                                          | 71.93 / 83.80 (same-day before 75.64 / 87.06)                    | 5.80 / 14.90               | 323.69 MB / 63.7 C       | A1, A3, A4 (A5 dropped)                                                                                                                                                                                        |

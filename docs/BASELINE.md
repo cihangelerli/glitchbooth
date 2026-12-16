@@ -41,10 +41,11 @@ comes from the `server.py` start-up call, not from importing
 | Item                          | Reference                                                                                                                                                                         |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Pixel digest** (script C)   | `frames 275 pixel digest 26e04a98e011eb3979c89bfd`, `disabled effects: []`                                                                                                        |
+| **Realistic scene digest** (`--scene real`) | `frames 275 pixel digest 59ec3628338bb6a400cbebd5`, `scene: real` (OPT0, 16 Dec 2026)                                                                               |
 | **Knob labels**               | `['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']`                                                                                 |
 | **Boot lines**                | `[CONFIG] Glitch Booth beta 04`, `mode=EVENT MODE (testfest) ...`, `Restored 1329 historical captures`, `ASCII font loaded`, the two CRT lines; no `WARNING`, `ERROR`, `CRITICAL` |
 | **Whole pipeline (script B)** | all knobs 1023: mean 86.57 ms (p95 87.70, max 94.37), at most 11.6 fps; all 512: mean 56.27 ms; all 0: mean 0.73 ms. Sum of single effects at max + CRT + moire: 75.27 ms         |
-| **Live reading (script A)**   | DISP1 accepted Pi reference (10 Dec 2026): max 8.36 fps, 323.09 MB RSS, 63.1 C; idle 14.95 fps, 326.61 MB RSS, 58.2 C (E1 reference was 5.50 / 14.90).                            |
+| **Live reading (script A)**   | OPT0 accepted Pi reference (16 Dec 2026): max 8.99 fps, 313.12 MB RSS, 64.2 C; idle 14.97 fps, 324.44 MB RSS, 58.2 C (DISP1 was 8.36 / 14.95; E1 was 5.50 / 14.90).              |
 
 Per-effect timing on Pi (milliseconds per call, 80 frames, effect code only):
 
@@ -88,6 +89,7 @@ owner's note: the timing references are still the 22 Nov values, deliberately (D
 | DISP2 accepted | Dec 2026 | `DISP2` (P1R merged before S6; `docs/stages/DISP2.md`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged since the ENV1 row) | 8.85 / 14.97 (BEFORE 8.27 / 14.95) | 317.30 MB / 62.6 C (BEFORE 319.55 MB / 63.7 C) | Display only (P1R): retained `virtual_canvas` and dirty-region redraw in `pygame_display.py` while keeping whole-screen rotation/flip. Live reference remains the DISP1 reference (`8.36 / 14.95`). |
 | S6 accepted | 14 Dec 2026 | `stage/S6` (merge commit: `git log --oneline -1` on `dev`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged) | not measured in this stage | not measured in this stage | Hardware & sysinfo split: `hardware/__init__.py`, `hardware/camera.py`, `hardware/knobs.py`, `ops/sysinfo.py`; `server.py` 4,399 → 4,000 lines. Pi offline T1, T2 (`--new-modules`, no `bootlog diff`), T4 (`26e04a98e011eb3979c89bfd`), T11 (`0c768d564d82eac4623d2586` / warmup `ba3557c4f70739fcfbb01e30`) PASS; Pi manual checks (T8) 6/6 PASS. |
 | S7 accepted | 15 Dec 2026 | `stage/S7` (merge commit: `git log --oneline -1` on `dev`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | not measured in this stage (effect code unchanged) | not measured in this stage | not measured in this stage | Ops split (`ops/shutdown.py`, `ops/health.py`, `ops/power.py`, `current_notice` + `MSG_CAMERA` in `ops/notice.py`, `SHUTDOWN_REASON`/`SHUTDOWN_DETAIL`/`EXIT_CODE` to `state.py`), `server.py` 4,000 to 3,385 lines, Pi offline T1/T4/T11 PASS with the T2 waiver (load order only), `watchdog` subcommand added, Pi manual checks 7/7 PASS. |
+| OPT0 accepted | 16 Dec 2026 | `stage/OPT0` (merge commit: `git log --oneline -1` on `dev`) | `275a7e187eeade13` | `26e04a98e011eb3979c89bfd` | 71.85 / 83.48 (default); 82.13 / 84.23 (`--scene real`, info only) | 8.99 / 14.97 | 313.12 MB / 64.2 C | Realistic scenes (`--scene face\|real`) and B17 timing seeding in `tools/baseline.py`, `tools/record_scene.py` (D88); Pi `scene_digests.real` `59ec3628338bb6a400cbebd5` and live reference updated. |
 
 CostRecal Pi timing summary: the two reported runs were `75.79 / 86.85 ms`
 and `75.19 / 87.36 ms` (effects sum / whole pipeline at all knobs max).
@@ -96,7 +98,7 @@ Their midpoint is shown in the record row, not a separately measured value.
 realistic-scene rerun is planned. The accepted cost values and full Pi
 qualification are recorded in the local `docs/stages/CostRecal.md`.
 
-Live reference values (re-taken after DISP1, 10 Dec 2026): fps_max 8.36, fps_idle 14.95, rss_max_mb 323.09, rss_idle_mb 326.61, temp_max_c 63.1, temp_idle_c 58.2. (E1, 1 Dec: 5.50, 14.90, 331.14, 331.55, 62.0, 59.8.)
+Live reference values (re-taken at OPT0, 16 Dec 2026): fps_max 8.99, fps_idle 14.97, rss_max_mb 313.12, rss_idle_mb 324.44, temp_max_c 64.2, temp_idle_c 58.2. (DISP1, 10 Dec: 8.36, 14.95, 323.09, 326.61, 63.1, 58.2; E1, 1 Dec: 5.50, 14.90, 331.14, 331.55, 62.0, 59.8.)
 
 ---
 
@@ -105,8 +107,14 @@ Live reference values (re-taken after DISP1, 10 Dec 2026): fps_max 8.36, fps_idl
 With the service stopped (`sudo systemctl stop glitchbooth.service`), run the stage checks on the Pi:
 
 ```bash
-LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check <ID>
+LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check <ID> [--scene face|real]
 ```
+
+Optional `--scene face|real` (OPT0) runs `digest` (and with `--timing`, `timing` as
+information only) on a deterministic face-like picture (`face`) or the owner's
+out-of-repo clip (`real`, read from `GB_SCENE_DIR` / `~/glitchbooth-scenes/real_frames.npy`,
+recorded with `tools/record_scene.py`). `--scene` cannot be combined with `--live`
+or `--soak`, and writes its digest to a separate `.pi_result_<mode>_scene_<scene>_<ID>.json`.
 
 Before a stage, record the BEFORE snapshot (never touches `reference.json`):
 
@@ -164,4 +172,5 @@ To inspect or update accepted references, run:
 ```bash
 python3 tools/baseline.py ref
 python3 tools/baseline.py ref --update <ID> [--allow-failed] [--include-timing] [--include-live] [--sandbox]
+python3 tools/baseline.py ref --update <ID> --scene <face|real> [--allow-failed] [--sandbox]
 ```

@@ -5,10 +5,16 @@
 ## 0. Record  <!-- updated at acceptance -->
 | | |
 |---|---|
-| Status | implemented; Pi offline PASS, Pi live INCONCLUSIVE (no preview tab) |
+| Status | ACCEPTED 16 Dec 2026 |
 | Base | dev @ a034186 (docs-only commits after `S7 accepted`), tag pre-OPT0; `tools/baseline.py` hash `b1ea60097df62336` (1,761 lines), `tools/proof.py` `0a5118c3ca6efdbb` |
-| tuning.py hash before / after | 275a7e187eeade13 / must be the same |
+| tuning.py hash before / after | 275a7e187eeade13 / 275a7e187eeade13 |
 | Merge commit | |
+
+- Default Pi digest (`26e04a98e011eb3979c89bfd`), ledger (`0c768d564d82eac4623d2586`), and warm-up (`ba3557c4f70739fcfbb01e30`) unchanged (all `PASS`).
+- New Pi `scene_digests.real` reference accepted: `59ec3628338bb6a400cbebd5` (`timing --scene real` `82.13 / 84.23 ms`, info only).
+- Pi `T5 timing` (default): `PASS` (`71.85 ms` effects sum / `83.48 ms` whole pipeline at max).
+- Pi `T6 live` re-run (`2026-12-16 13:17:24`, preview tab open): `PASS` (`8.99 / 14.97` fps, RSS `313.12 / 324.44` MB, temp `64.2 / 58.2` C, `throttled=0x0`); live reference updated.
+- Waivers: none.
 
 ## 1. Stage brief
 **Goal:** add realistic test scenes to the baseline tool as a new option (`--scene face|real` for `digest` and `timing`, passed through by `pi-check`), add the recorder for the real clip, and fix B17 (timing seeding); every default scene, digest, command and reference stays as it is, except that timing is now seeded (B17).
@@ -711,7 +717,9 @@ Before merge: `git switch dev` on either machine. After merge: `git revert --no-
 - **Live check (`2026-12-16 12:11:55`, `.pi_result_pi_OPT0.json`):**
   - **T6 (`live --runs 3 --diag --label residual`)**: **INCONCLUSIVE** (`passed: false` in `.pi_result_pi_OPT0.json`) — no preview tab was open (`frame_id_advanced: False`, `fps_max: null`, `fps_idle: null`).
   - **RSS & temperature**: **PASS** (`rss_max_mb` 305.80 vs 323.09, `temp_max_c` 63.1 vs 63.1; `rss_idle_mb` 305.78 vs 326.61, `temp_idle_c` 57.6 vs 58.2; `throttled=0x0`, `2.4 GHz` ARM clock).
-  - **Action note:** Do **not** run `ref --update OPT0 --include-live` with this `.pi_result_pi_OPT0.json` (`fps_max`/`fps_idle` are `null`). Re-run `pi-check OPT0 --live --runs 3 --diag --label residual` with a preview tab open if you want the live reference updated; `ref --update OPT0 --scene real` is ready (`59ec3628338bb6a400cbebd5`).
+- **Live check re-run (`2026-12-16 13:17:24`, preview tab open):**
+  - **T6 (`live --runs 3 --diag --label residual`)**: **PASS** — max `8.99` fps (ref `8.36`), RSS `313.12` MB (ref `323.09`), temp `64.20` C (ref `63.10`); idle `14.97` fps (ref `14.95`), RSS `324.44` MB (ref `326.61`), temp `58.20` C (ref `58.20`); `throttled=0x0`, `2.4 GHz` ARM clock, no under-voltage/throttling lines.
+  - Both `scene_digests.real` (`59ec3628338bb6a400cbebd5`) and `live` references have been updated in `docs/baseline/reference.json`.
 
 ## 5. Sandbox record (MacBook)  <!-- written by pi-check --sandbox; do not edit -->
 
@@ -1378,7 +1386,13 @@ median readings: {'max': {'fps': 8.98591411477118, 'rss': 313.12, 'temp': 64.2},
 - **Limitations:** Sample counts show sampled execution share, not wall-clock ms, FPS, frame-time consistency, or isolated vs combined effect costs.
 
 ## 8. Acceptance (owner; agent drafts)
-- **Pi scene reference candidate (`scene_digests.real`):** `59ec3628338bb6a400cbebd5` (from `.pi_result_pi_scene_real_OPT0.json`).
-- **Pi live reference (`--include-live`):** pending re-run with a preview tab open (`fps_max`/`fps_idle` were `null` on `2026-12-16 12:11:55`).
+- **Accepted:** `accepted OPT0` on **16 Dec 2026** (base `dev @ a034186`, tag `pre-OPT0`; merge commit: _filled after merge_).
+- **Accepted Pi references (`docs/baseline/reference.json`):**
+  - `pi.scene_digests.real`: `59ec3628338bb6a400cbebd5`
+  - `pi.live`: `fps_max: 8.99` (`8.9859`), `fps_idle: 14.97` (`14.9711`), `rss_max_mb: 313.12`, `rss_idle_mb: 324.44`, `temp_max_c: 64.2`, `temp_idle_c: 58.2`
+  - Unchanged: `pi.digest` (`26e04a98e011eb3979c89bfd`), `pi.ledger_digest` (`0c768d564d82eac4623d2586`), `pi.warmup_digest` (`ba3557c4f70739fcfbb01e30`), `pi.timing` (22 Nov reference), `tuning_hash` (`275a7e187eeade13`).
+- **Waivers:** none.
+- **Follow-ups:** none (`docs/PLAN.md` and `docs/BASELINE.md` updated for `OPT0` and `B17`).
+- **Suggested `AGENTS.md` changes:** none (`D88` is already present in `AGENTS.md`).
 - **Plan updates for the owner exception (D88; done by the owner on 16 Dec 2026, check only):** **D88** in section 8 Decisions ("`tools/record_scene.py` is a third tool file by owner exception: it records the real test clip and is kept for later; D54 otherwise stands"); amend D54 where it is quoted: "Decided and in force" line (two tool files only), section 3.1 layout (`tools/ baseline.py proof.py`, and the mermaid box `tools/`), 12.0 rule 5, 13.4 review checklist ("no new test file"), and Part 0 rule 8 in section 15's copy and in Appendix C (and your local `AGENTS.md`), where "at most one extra file" already covers it once named. Also section 12.6/Appendix B if a new tool command is listed; the S12 docs tool listing.
-- Other plan sections made stale: 8b backlog (B17 done), 11 roadmap (OPT0 done), 12.9 row, 8a progress; `docs/BASELINE.md` (How to use: `--scene`).
+- Other plan sections made stale: 8b backlog (B17 done), 11 roadmap (OPT0 done), 12.9 row, 8a progress; `docs/BASELINE.md` (How to use: `--scene`) — all updated 16 Dec 2026.
