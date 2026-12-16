@@ -42,12 +42,15 @@
       }
     },
     "live": {
-      "fps_max": 8.360403263609776,
-      "fps_idle": 14.954634656085073,
-      "rss_max_mb": 323.09,
-      "rss_idle_mb": 326.61,
-      "temp_max_c": 63.1,
+      "fps_max": 8.98591411477118,
+      "fps_idle": 14.971116628114446,
+      "rss_max_mb": 313.12,
+      "rss_idle_mb": 324.44,
+      "temp_max_c": 64.2,
       "temp_idle_c": 58.2
+    },
+    "scene_digests": {
+      "real": "59ec3628338bb6a400cbebd5"
     }
   },
   "sandbox": {
