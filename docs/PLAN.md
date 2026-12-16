@@ -48,7 +48,7 @@ is present on `stage/<ID>`.
 | **S7** ops (`ops/shutdown.py`, `ops/health.py`, `ops/power.py`, `current_notice` in `ops/notice.py`) | 15 Dec                   | `docs/stages/S7.md`; `server.py` 4,000 → 3,385 lines                                   |
 | **OPT0** (realistic scenes `--scene face\|real`, `tools/record_scene.py`, B17)                      | 16 Dec                   | `docs/stages/OPT0.md`; Pi `real` digest `59ec3628338bb6a400cbebd5`; live ref `8.99 / 14.97` fps |
 
-**Waiting (section 11):** OPT2 (Melt), Tier B and weakening, S8 to S13, B-items, the cost re-run with realistic scenes. (**Cancelled:** Task 0h.)
+**Waiting (section 11):** Tier B and weakening, S8 to S13, B-items, the cost re-run with realistic scenes (OPT3 if wanted). (**Dropped:** OPT2. **Cancelled:** Task 0h.)
 
 **Facts to verify at the start of a session** (read-only commands): `git log --oneline -5` and `git status -sb` on both machines; `sha256sum tuning.py` (hash `275a7e187eeade13` since CostRecal); references in `docs/baseline/reference.json` (Pi pixel digest `26e04a98e011eb3979c89bfd`, `scene_digests.real` `59ec3628338bb6a400cbebd5`, ledger `0c768d564d82eac4623d2586`, warm-up `ba3557c4f70739fcfbb01e30`, live `8.99 / 14.97` fps; sandbox digest `d84ed20a07e6e5b9f6b05560`). Python: Mac `venv/bin/python` (3.14.6, NumPy 2.4.4; never `.venv`); Pi `.venv/bin/python` (3.13.5, `opencv-python-headless` 5.0.0.93, `pygame-ce` 2.5.8, NumPy 2.2.4).
 
@@ -611,6 +611,8 @@ Facts after S7: `server.py` 3,385 lines (SHA-256 starting `87321e72366be7a0`), `
 
 **OPT0 accepted 16 Dec 2026** (`docs/stages/OPT0.md`): added `--scene face|real` to `tools/baseline.py` (`digest`, `timing`, `pi-check`, `ref`), B17 timing seeding (`np.random.seed(11)` in `timed()`), and `tools/record_scene.py` (D88). Pi offline T1/T2/T4 (`26e04a98e011eb3979c89bfd`)/T11/T5 (`71.85 / 83.48` ms) PASS; `digest --scene real` = `59ec3628338bb6a400cbebd5` (stored in `reference.json`); `timing --scene real` `82.13 / 84.23` ms (info only); live reference updated (`8.99 / 14.97` fps, RSS `313.12 / 324.44` MB, temp `64.2 / 58.2` C).
 
+**OPT2 dropped 16 Dec 2026** (`docs/stages/OPT2.md`): Melt dead-row cull (A2) passed all pixel-identity and static checks (`5,400` differential checks, `1,000` tunable edge checks, `pi-check --sandbox --scene face|real` PASS), but failed the go/no-go speed gate at knob max (`face @ 100%` `-0.161 ms`, `real @ 100%` `+0.197 ms`, threshold `<= -1.000 ms`). `core/effects/melt.py` was not changed; `docs/stages/OPT2.md` merged as the dropped record.
+
 ## 8b. Backlog (outside the split, found while working; each needs its own proposal and approval)
 
 | ID  | Item                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Status                                                                                                 |
@@ -665,7 +667,7 @@ Checkpoint A was run in pieces. Settled: the effects line is merged (22 Nov); th
 **Two lanes in parallel (merge windows, Read first and 16.3; merge window open after S6)**
 | Lane E (effects, tuning, tools) | Lane S (the split) |
 |---|---|
-| OPT2: Melt (A2, A2b), pixel-identical | S8 booth lower (B11 later); B10 is its own step after S7, timing not yet decided |
+| OPT2 (Melt A2) **dropped 16 Dec**; OPT3 (A6, A9, A7, A8) if wanted | S8 booth lower (B11 later); B10 is its own step after S7, timing not yet decided |
 | Tier B and weakening (W1 to W4, owner's choice), then **one cost re-run** with realistic scenes | **Checkpoint B**, go/no-go for S9, **S9** booth upper (T12 soak before it is accepted), S10 web, S11 live-feed switch (B8 after B7 and S9) |
 | small tool follow-ups (OPT0 and B17 done) | small items B5, B6, B7 (after S9), B9 cleanup |
 
