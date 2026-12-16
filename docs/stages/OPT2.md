@@ -128,62 +128,78 @@ Base file (first 16 of SHA-256), **if yours differs, stop and tell me**: `core/e
 **Not checked:** the real `server.py` import chain, `proof.py`, the digest, the ledger, your clip, anything on the Pi, the Pi's NumPy 2.2.4.
 
 ### 2.4 OWNER COMMANDS
-Run only after `APPROVED OPT2` and `accepted OPT0` (and the OPT0 clip and references exist on both machines). Stop at the first unexpected result.
+Run only after `APPROVED OPT2` and `accepted OPT0` (the clip, `scene_digests.real` and the live reference exist, section 2.4 of OPT0). Steps are numbered; each says who acts. Stop at the first unexpected result. The command blocks contain commands only; what to expect is written below each block.
 
-**Mac: start**
+> **GATE (stage rule): the agent changes no file until you have recorded step 2 and told it "BEFORE recorded".** BEFORE must run on the untouched files. If a file already changed, park it first with `git stash push -u -- core/effects/melt.py`, record BEFORE, then run `git stash pop`.
+
+**1. You, Mac: start**
 ```bash
 cd /Users/gelerli/Desktop/glitch-booth-git
-git switch dev && git pull --ff-only && git status -sb      # clean (docs/stages/OPT2.md may show)
+git switch dev && git pull --ff-only && git status -sb && git push origin dev
+rm -f docs/stages/.before_sandbox.json
 git tag pre-OPT2 && git push origin pre-OPT2
 git switch -c stage/OPT2
 git add docs/stages/OPT2.md && git commit -m "OPT2: proposal approved" && git push -u origin stage/OPT2
-shasum -a 256 core/effects/melt.py tuning.py                 # 71a433a23ed98219..., 275a7e187eeade13...
-venv/bin/python tools/baseline.py pi-check OPT2 --before --sandbox
+shasum -a 256 core/effects/melt.py tuning.py
 ```
-**Agent (after APPROVED OPT2, no git):** implements exactly the diff in 2.2 in your working copy, runs the differential check, then
-```bash
-venv/bin/python tools/baseline.py pi-check OPT2 --sandbox          # T1, T2, T4, T11: expected PASS, digests equal to BEFORE
-# the OPT0 scene options (exact spelling as merged in OPT0):  --scene face   and   --scene real
-venv/bin/python tools/proof.py effects                              # PASS
-for c in side-effects cycles undefined layering; do venv/bin/python tools/proof.py $c | tail -1; done   # all PASS
-```
-and writes section 4 (report) including the three sandbox timings of the go/no-go rule. If a rule fails, the report says "dropped" and nothing is committed.
+Expected: `git status -sb` is clean (`docs/stages/OPT2.md` may show as modified) and `dev` contains the OPT0 merge; `git push origin dev` says "Everything up-to-date" or publishes local docs-only commits. The `rm` removes the ignored BEFORE cache of the previous stage; a leftover one stops `pi-check` with "stage mismatch". The `shasum` lines start with `71a433a23ed98219` and `275a7e187eeade13`.
 
-**Mac: review and commit**
+**2. You, Mac: BEFORE on the untouched files** (two runs; the second adds its scene to the same snapshot)
 ```bash
-git diff --stat                                                    # core/effects/melt.py, docs/stages/OPT2.md only
-git add core/effects/melt.py docs/stages/OPT2.md && git commit -m "OPT2: Melt cull of covered drip rows (pixel-identical)" && git push
+venv/bin/python tools/baseline.py pi-check OPT2 --before --sandbox --scene face
+venv/bin/python tools/baseline.py pi-check OPT2 --before --sandbox --scene real
+git status -sb
 ```
-**Pi: BEFORE on dev** (merge window only; never between a split stage's BEFORE and its acceptance)
+Expected for each run: PASS for T1, T2, T4 and T11, then "INCONCLUSIVE T4 digest, scene face" (or "scene real") with "NO REFERENCE (recorded only)", which is normal for the sandbox, then "BEFORE results appended to docs/stages/OPT2.md". `git status -sb` shows only `docs/stages/OPT2.md` modified.
+
+**3. You: tell the agent "BEFORE recorded".** Nothing before this point is done by the agent.
+
+**4. Agent (no git):** implements exactly the diff of 2.2 in `core/effects/melt.py`, runs the differential check and the go/no-go measurements of 2.3, then runs
 ```bash
-cd ~/glitchbooth && git switch dev && git pull --ff-only && git status -sb    # clean
+venv/bin/python tools/baseline.py pi-check OPT2 --sandbox --scene face
+venv/bin/python tools/baseline.py pi-check OPT2 --sandbox --scene real
+venv/bin/python tools/proof.py effects
+for c in side-effects cycles undefined layering; do venv/bin/python tools/proof.py $c | tail -1; done
+```
+Expected: T1, T2, T4 and T11 PASS; the scene row PASS, equal to BEFORE (on your clip the agent sees only the digest line); all proofs PASS. The agent writes section 4 (report) including the sandbox timings of the go/no-go rule. If a rule fails, the report says "dropped" and nothing is committed.
+
+**5. You, Mac: review and commit**
+```bash
+git diff --stat
+git add core/effects/melt.py docs/stages/OPT2.md
+git commit -m "OPT2: Melt cull of covered drip rows (pixel-identical)" && git push -u origin stage/OPT2
+```
+Expected: `git diff --stat` lists only `core/effects/melt.py` and `docs/stages/OPT2.md`.
+
+**6. You, Pi: BEFORE on dev** (merge window only; never between a split stage's BEFORE and its acceptance)
+```bash
+cd ~/glitchbooth
+git switch dev && git pull --ff-only && git status -sb
+rm -f docs/stages/.before_pi.json
 sudo systemctl stop glitchbooth.service
-LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT2 --before            # all PASS
-LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT2 --before --timing   # default scene
-LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT2 --before --timing --scene real   # OPT0 option
+LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT2 --before --timing --scene real
 mv docs/stages/OPT2.md /tmp/OPT2_before.md
 git fetch && git switch stage/OPT2 && git pull --ff-only
 cat /tmp/OPT2_before.md >> docs/stages/OPT2.md
 ```
-**Pi: AFTER**
+Expected: `git status -sb` is clean and `dev` contains the OPT0 merge; T1, T2, T11 PASS and T4 digest `26e04a98e011eb3979c89bfd`; "PASS T4 digest, scene real" (equal to the OPT0 reference); the default T5 timing; and a scene timing block marked "(information only)", which is the Melt BEFORE on real frames.
+
+**7. You, Pi: AFTER**
 ```bash
-LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT2
-# expected: T4 digest 26e04a98e011eb3979c89bfd, real-scene digest = the OPT0 reference, T11 PASS
-LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT2 --timing
 LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT2 --timing --scene real
-# expected: Melt lower on --scene real (roughly -2 to -3 ms vs the same-day BEFORE [estimate]); on the default scene about equal (gate off, at most +0.5 ms); other effects unchanged within P7
-sudo systemctl start glitchbooth.service       # open ONE preview tab, then:
+sudo systemctl start glitchbooth.service
 .venv/bin/python tools/baseline.py pi-check OPT2 --live --runs 3 --diag --label preview-open
-# expected: FPS at least 90 % of the live reference, RSS within +10 MB (about +0.6 MB expected), temperature judged against the same-day BEFORE (D70)
 ```
-**Pi: manual checks** (a sanity check; the digest is the proof)
+Expected from the first command: T4 digest `26e04a98e011eb3979c89bfd`, "PASS T4 digest, scene real" (equal to BEFORE and to the reference), T11 PASS; in the scene timing block Melt is lower than in BEFORE (roughly -2 to -3 ms, an estimate); in the default T5 Melt is about equal (gate off, at most +0.5 ms) and the other effects are unchanged within P7. Open one preview tab before the live run; expected from it: FPS at least 90 % of the live reference, RSS within +10 MB (about +0.6 MB expected), temperature judged against the same-day BEFORE (D70).
+
+**8. You, Pi: manual checks** (a sanity check; the digest is the proof)
 1. Knob 4 (Melt on it) from 0 to max: drips look as before at every step, neon ends, no stripes, no black or wrong-colour bands, no seam at the picture edges.
 2. Knob 4 at 70 % and at 40 % with a moving hand: same as before.
 3. All six knobs at max for one minute: no flicker, no crash, no `[HEALTH]` line.
 4. Knob sweep on all six knobs, one capture, print, upload.
 5. 10 to 15 minutes running, `/api/health` heartbeats normal.
 
-**Pi: push the record**
+**9. You, Pi: push the record**
 ```bash
 git add docs/stages/OPT2.md && git commit -m "OPT2: Pi results" && git push origin stage/OPT2
 ```

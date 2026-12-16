@@ -64,6 +64,75 @@ def _synthetic_base(np, h, w):
     ).astype(np.uint8)
 
 
+SCENES = ("face", "real")
+
+
+def _scene_dir():
+    """Folder of the owner's clip: GB_SCENE_DIR, default ~/glitchbooth-scenes."""
+    return Path(os.environ.get("GB_SCENE_DIR", "~/glitchbooth-scenes")).expanduser()
+
+
+def _face_frame(np, h, w, n):
+    """Deterministic moving face-like picture (OPT0): frame n is always the same."""
+    yy, xx = np.mgrid[0:h, 0:w]
+    img = np.empty((h, w, 3), np.int16)
+    img[:] = (70, 60, 50)
+    img += (((xx // 32) % 2) * 14 + (yy * 20 // h))[..., None]
+    img[int(h * 0.79) :] = (90, 60, 50)
+    cx = w // 2 + int(round(90 * math.sin(n / 6.0)))
+    cy = h // 2 + int(round(30 * math.cos(n / 5.0)))
+    a, b = 120, 160
+    img[(xx - cx) ** 2 * b * b + (yy - cy) ** 2 * a * a <= a * a * b * b] = (
+        190,
+        200,
+        225,
+    )
+    for dx in (-40, 40):
+        img[(xx - cx - dx) ** 2 + (yy - cy + 40) ** 2 <= 18 * 18] = (30, 30, 30)
+    mb = 8 + int(round(6 * (1 + math.sin(n / 3.0))))
+    img[(xx - cx) ** 2 * mb * mb + (yy - cy - 70) ** 2 * 36 * 36 <= 36 * 36 * mb * mb] = (
+        40,
+        40,
+        90,
+    )
+    noise = np.random.RandomState(1000 + n).randint(-6, 7, img.shape)
+    return (img + noise).clip(0, 255).astype(np.uint8)
+
+
+def _load_real_clip(np, h, w):
+    """Memory-map the owner's clip; one clear line and a non-zero exit if unusable."""
+    path = _scene_dir() / "real_frames.npy"
+    if not path.is_file():
+        sys.exit(f"scene real: no clip at {path} (record it with tools/record_scene.py)")
+    try:
+        clip = np.load(path, mmap_mode="r")
+    except Exception as exc:  # not a .npy, empty or truncated file
+        sys.exit(f"scene real: cannot read {path}: {exc}")
+    if clip.dtype != np.uint8 or clip.ndim != 4 or clip.shape[1:] != (h, w, 3):
+        sys.exit(
+            f"scene real: {path} must be uint8 (N, {h}, {w}, 3), "
+            f"found {clip.dtype} {clip.shape}"
+        )
+    if len(clip) == 0:
+        sys.exit(f"scene real: {path} holds no frames")
+    return clip
+
+
+def _scene_source(np, scene, h, w):
+    """frame(n) for a scene option, or None for the default (gradient) scenes."""
+    if not scene:
+        return None
+    if scene == "face":
+        return lambda n: _face_frame(np, h, w, n)
+    clip = _load_real_clip(np, h, w)
+    return lambda n: clip[n % len(clip)]
+
+
+def _scene_frames(np, scene, h, w, count):
+    source = _scene_source(np, scene, h, w)
+    return [source(k) for k in range(count)]
+
+
 def _digest_scenes():
     """The 11 fixed knob vectors used by Script C (275 frames total) and L0."""
     scenes = [[0] * 6, [1023] * 6, [512] * 6]
@@ -88,6 +157,7 @@ def cmd_digest(_args):
     rs = np.random.RandomState(7)
     base = _synthetic_base(np, h, w)
     scenes = _digest_scenes()
+    source = _scene_source(np, getattr(_args, "scene", None), h, w)
     digest = hashlib.sha256()
     t, n = 1000.0, 0
     for knobs in scenes:
@@ -98,6 +168,8 @@ def cmd_digest(_args):
             f[r : r + 40] = 255 - f[r : r + 40]
             noisy = f.astype(np.int16) + rs.randint(-12, 12, f.shape)
             state.MUTABLE_PROCESSING_BUFFER[:] = noisy.clip(0, 255).astype(np.uint8)
+            if source is not None:
+                state.MUTABLE_PROCESSING_BUFFER[:] = source(n)
             n += 1
             t += 1 / 15
             server.apply_glitch_pipeline(
@@ -107,6 +179,8 @@ def cmd_digest(_args):
     print("frames", n, "pixel digest", digest.hexdigest()[:24])
     print("disabled effects:", sorted(server.DISABLED_EFFECTS))
     print("labels:", server.get_knob_labels())
+    if getattr(_args, "scene", None):
+        print("scene:", _args.scene)
 
 
 # =========================================================================
@@ -137,15 +211,19 @@ def cmd_timing(_args):
         for _ in range(8)
     ]
     n_frames, warm = 80, 15
+    scene = getattr(_args, "scene", None)
+    if scene:
+        frames = _scene_frames(np, scene, h, w, n_frames + warm)
 
     def stats(xs):
         xs = sorted(xs)
         return sum(xs) / len(xs), xs[int(len(xs) * 0.95) - 1], xs[-1]
 
     def timed(call):
+        np.random.seed(11)
         ts, t = [], 1000.0
         for i in range(n_frames + warm):
-            state.MUTABLE_PROCESSING_BUFFER[:] = frames[i % 8]
+            state.MUTABLE_PROCESSING_BUFFER[:] = frames[i % len(frames)]
             t += 1 / 15
             a = time.perf_counter()
             call(t)
@@ -616,6 +694,56 @@ def _save_pi_result(stage_id, mode, passed, values):
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+def _ref_update_scene(args):
+    """ref --update <ID> --scene X: store scene_digests.X from the scene result file."""
+    if args.include_timing or args.include_live:
+        print(
+            "Ref update refused: --scene cannot be combined with "
+            "--include-timing or --include-live."
+        )
+        return 1
+    mode = "sandbox" if args.sandbox else "pi"
+    result = _latest_pi_result(
+        args.stage, f"{mode}_scene_{args.scene}", allow_failed=args.allow_failed
+    )
+    if result is None:
+        print(
+            f"Ref update refused: no pi-check result for scene '{args.scene}' of "
+            f"stage '{args.stage}' ({mode}). Run pi-check {args.stage} --scene "
+            f"{args.scene} first; on the Pi, copy docs/stages/"
+            f".pi_result_{mode}_scene_{args.scene}_{args.stage}.json to this machine."
+        )
+        return 1
+    candidate, source = result
+    new_value = candidate.get("scene_digest")
+    if _empty_value(new_value):
+        print("Ref update refused: the scene result holds no digest.")
+        return 1
+    refs = _load_refs()
+    section = refs.setdefault(mode, {})
+    old_digests = section.get("scene_digests") or {}
+    old_value = old_digests.get(args.scene)
+    print(f"Proposed update for '{mode}', stage '{args.stage}', in {REF_PATH}")
+    print(f"Value source: {source}")
+    print("Diff (old -> new):")
+    print(
+        f"- scene_digests.{args.scene}: "
+        f"{_ref_diff_value(old_value)} -> {_ref_diff_value(new_value)}"
+    )
+    print("All other reference fields are left unchanged.")
+    try:
+        answer = input("Type 'yes' to write docs/baseline/reference.json: ").strip()
+    except EOFError:
+        answer = ""
+    if answer != "yes":
+        print("Aborted: reference.json unchanged.")
+        return 0
+    section["scene_digests"] = {**old_digests, args.scene: new_value}
+    _save_refs(refs)
+    print(f"Updated '{mode}' scene reference in {REF_PATH}.")
+    return 0
+
+
 def cmd_ref(args):
     refs = _load_refs()
     if not args.update:
@@ -629,6 +757,9 @@ def cmd_ref(args):
             "[--include-timing] [--include-live] [--sandbox]"
         )
         return 1
+
+    if args.scene:
+        return _ref_update_scene(args)
 
     mode = "sandbox" if args.sandbox else "pi"
     result = _latest_pi_result(
@@ -1388,6 +1519,33 @@ def _module_list(value):
     return [name.strip() for name in value.split(",") if name.strip()]
 
 
+def _run_scene_check(work, scene, ref_section, before_data, recording_before):
+    """T4 on a scene (OPT0): the scene digest against BEFORE and the reference."""
+    res = _run_sub(
+        [sys.executable, str(work / "tools" / "baseline.py"), "digest", "--scene", scene],
+        work,
+        timeout=240,
+    )
+    digest, _disabled, _labels = _parse_digest_out(res.stdout)
+    expected = []
+    before_value = (before_data or {}).get(f"scene_{scene}_digest")
+    ref_value = (ref_section.get("scene_digests") or {}).get(scene)
+    if before_value and not recording_before:
+        expected.append(("BEFORE", before_value))
+    if ref_value:
+        expected.append(("reference", ref_value))
+    lines = [res.stdout.strip() or res.stderr.strip()]
+    if res.returncode != 0 or digest is None:
+        ok = False
+    elif not expected:
+        ok = None
+        lines.append("NO REFERENCE (recorded only)")
+    else:
+        ok = all(digest == value for _name, value in expected)
+        lines.extend(f"expected ({name}): {value}" for name, value in expected)
+    return ok, "\n".join(lines), digest
+
+
 def cmd_pi_check(args):
     sandbox = args.sandbox
     mode = "sandbox" if sandbox else "pi"
@@ -1395,6 +1553,7 @@ def cmd_pi_check(args):
     t_hash = _tuning_hash()
     online_mode = args.live or (args.soak is not None)
     result_values = {}
+    scene_saved = None
 
     try:
         before_data = _read_before_snapshot(args.stage, mode)
@@ -1568,6 +1727,16 @@ def cmd_pi_check(args):
             )
             overall_ok = overall_ok and ok11
 
+            if args.scene:
+                ok_s, out_s, scene_digest = _run_scene_check(
+                    work, args.scene, ref_sec, before_data, args.before
+                )
+                result_values[f"scene_{args.scene}_digest"] = scene_digest
+                scene_saved = (ok_s, scene_digest)
+                results.append((f"T4 digest, scene {args.scene}", ok_s))
+                logs.append((f"tools/baseline.py digest --scene {args.scene}", out_s))
+                overall_ok = overall_ok and ok_s is not False
+
             if args.timing:
                 ok5, out5, thr5, fail5 = _run_timing_check(work, refs)
                 if sandbox and not ok5:
@@ -1589,6 +1758,33 @@ def cmd_pi_check(args):
                 logs.append(("tools/baseline.py timing", out5))
                 thresholds_used.append(thr5)
                 overall_ok = overall_ok and ok5
+
+            if args.scene and args.timing:
+                st_res = _run_sub(
+                    [
+                        sys.executable,
+                        str(work / "tools" / "baseline.py"),
+                        "timing",
+                        "--scene",
+                        args.scene,
+                    ],
+                    work,
+                    timeout=300,
+                )
+                st_out = st_res.stdout.strip() or st_res.stderr.strip()
+                logs.append(
+                    (
+                        f"tools/baseline.py timing --scene {args.scene} "
+                        "(information only)",
+                        st_out,
+                    )
+                )
+                st_effects, st_whole = _parse_timing_out(st_out)
+                if st_effects or st_whole:
+                    result_values[f"scene_{args.scene}_timing"] = {
+                        "effects_mean_ms": st_effects,
+                        "whole_pipeline_ms": st_whole,
+                    }
 
     if args.before:
         result_values.setdefault("tuning_hash", t_hash)
@@ -1656,6 +1852,13 @@ def cmd_pi_check(args):
         return 0 if overall_ok else 1
 
     _save_pi_result(args.stage, mode, overall_ok, result_values)
+    if scene_saved is not None:
+        _save_pi_result(
+            args.stage,
+            f"{mode}_scene_{args.scene}",
+            scene_saved[0] is not False,
+            {"scene_digest": scene_saved[1], "tuning_hash": t_hash},
+        )
     out_file = _append_stage_results(args.stage, section_md)
     print(f"Appended results to {out_file} ({final_status})")
     return 0 if overall_ok else 1
@@ -1667,6 +1870,12 @@ def main():
 
     sub.add_parser("digest", help="275-frame pixel digest (Script C)")
     sub.add_parser("timing", help="Per-effect and pipeline timing (Script B)")
+    for _name in ("digest", "timing"):
+        sub.choices[_name].add_argument(
+            "--scene",
+            choices=SCENES,
+            help="Use frames of a test scene instead of the gradient (OPT0)",
+        )
 
     p_live = sub.add_parser("live", help="Live /state FPS/RSS/temp (Script A)")
     p_live.add_argument("url", nargs="?", default="http://localhost:5000")
@@ -1703,6 +1912,11 @@ def main():
         help="Stage ID required with --update (e.g. Task0)",
     )
     p_ref.add_argument("--sandbox", action="store_true", help="Target sandbox section")
+    p_ref.add_argument(
+        "--scene",
+        choices=SCENES,
+        help="With --update: store the scene digest from the scene result file",
+    )
 
     p_pi = sub.add_parser("pi-check", help="Run Pi verification suite (Plan 12.10)")
     p_pi.add_argument("stage", help="Stage ID (e.g. E1, S6, Task0b)")
@@ -1735,12 +1949,19 @@ def main():
     p_pi.add_argument("--soak", type=float, default=None, help="Run T12 soak for N min")
     p_pi.add_argument("--sandbox", action="store_true", help="Sandbox mode (skip systemctl)")
     p_pi.add_argument("--url", default="http://localhost:5000", help="Booth base URL")
+    p_pi.add_argument(
+        "--scene",
+        choices=SCENES,
+        help="Also run the digest (and with --timing the timing) on a test scene",
+    )
 
     args = parser.parse_args()
     if args.cmd == "pi-check" and args.label and not (args.live and args.diag):
         parser.error("--label requires pi-check --live --diag")
     if args.cmd == "pi-check" and args.diag and not args.live:
         parser.error("--diag requires pi-check --live")
+    if args.cmd == "pi-check" and args.scene and (args.live or args.soak is not None):
+        parser.error("--scene cannot be combined with --live or --soak")
     if args.cmd == "digest":
         cmd_digest(args)
     elif args.cmd == "timing":

@@ -556,74 +556,93 @@ if __name__ == "__main__":
 **Not checked:** the real `server.py` import chain and the real digests (the stub booth gives other values), `pi-check` T2 and T11 against real references, the Pi, your clip, your camera.
 
 ### 2.4 OWNER COMMANDS
-Run only after `APPROVED OPT0`. The clip already exists on both machines (decision 10), so there is no recording step. Stop at the first unexpected result.
+Run only after `APPROVED OPT0`. The clip already exists on both machines (decision 10), so there is no recording step. Steps are numbered; each says who acts. Stop at the first unexpected result. The command blocks contain commands only; what to expect is written below each block.
 
-**Mac: start**
+> **GATE (stage rule): the agent changes no file until you have recorded step 2 and told it "BEFORE recorded".** BEFORE must run on the untouched files. If a file already changed, park it first with `git stash push -u -- tools/baseline.py tools/record_scene.py`, record BEFORE, then run `git stash pop`.
+
+**1. You, Mac: start**
 ```bash
 cd /Users/gelerli/Desktop/glitch-booth-git
-git switch dev && git pull --ff-only && git status -sb      # clean (docs/stages/OPT0.md may show); HEAD a034186 or later
+git switch dev && git pull --ff-only && git status -sb && git push origin dev
+rm -f docs/stages/.before_sandbox.json
 git tag pre-OPT0 && git push origin pre-OPT0
 git switch -c stage/OPT0
 git add docs/stages/OPT0.md && git commit -m "OPT0: proposal approved" && git push -u origin stage/OPT0
-shasum -a 256 tools/baseline.py tools/proof.py tuning.py      # b1ea60097df62336..., 0a5118c3ca6efdbb..., 275a7e187eeade13...
+shasum -a 256 tools/baseline.py tools/proof.py tuning.py
+```
+Expected: `git status -sb` is clean (`docs/stages/OPT0.md` may show as modified); `git push origin dev` says "Everything up-to-date" or publishes your local docs-only commits so the Pi can pull them. The `rm` removes the ignored BEFORE cache of the previous stage; a leftover one stops `pi-check` with "stage mismatch". The `shasum` lines start with `b1ea60097df62336`, `0a5118c3ca6efdbb`, `275a7e187eeade13`.
+
+**2. You, Mac: BEFORE on the untouched files** (the scene option does not exist yet, so this is the usual BEFORE)
+```bash
 venv/bin/python tools/baseline.py pi-check OPT0 --before --sandbox
+git status -sb
 ```
-**Agent (after APPROVED OPT0, no git):** writes `tools/record_scene.py` exactly as in 2.2 and the `tools/baseline.py` diff of 2.2 on top of the current file, runs the tests of 2.3 (the real clip is not touched: it uses a dummy clip in `/tmp` and the code-made `face` scene), then
+Expected: PASS for T1, T2, T4 and T11, then "BEFORE results appended to docs/stages/OPT0.md"; `git status -sb` shows only `docs/stages/OPT0.md` modified. If it stops with "BEFORE snapshot stage mismatch", run `rm -f docs/stages/.before_sandbox.json` and repeat.
+
+**3. You: tell the agent "BEFORE recorded".** Nothing before this point is done by the agent.
+
+**4. Agent (no git):** writes `tools/record_scene.py` exactly as in 2.2 and the `tools/baseline.py` diff of 2.2 on top of the current file, runs the tests of 2.3 (the real clip is not touched: it uses a dummy clip in `/tmp` and the code-made `face` scene), then runs
 ```bash
-venv/bin/python tools/baseline.py pi-check OPT0 --sandbox                  # T1, T2, T4, T11 PASS; digests equal to BEFORE
-venv/bin/python tools/baseline.py pi-check OPT0 --sandbox --scene face     # the scene row: PASS or NO REFERENCE (recorded only)
-venv/bin/python tools/baseline.py watchdog                                 # PASS
+venv/bin/python tools/baseline.py pi-check OPT0 --sandbox
+venv/bin/python tools/baseline.py pi-check OPT0 --sandbox --scene face
+venv/bin/python tools/baseline.py watchdog
 ```
-and writes section 4 (report) with the exact `git diff` (added lines, plus the one touched line `frames[i % 8]`).
-**Mac: review and commit**
+Expected: the first command gives PASS for T1, T2, T4 and T11 with digests equal to BEFORE; the second adds the row "T4 digest, scene face" as INCONCLUSIVE with "NO REFERENCE (recorded only)"; `watchdog` prints PASS. The agent writes section 4 (report) with the exact `git diff` (added lines, plus the one replaced line `frames[i % 8]`).
+
+**5. You, Mac: review and commit**
 ```bash
-git diff --stat                                              # tools/baseline.py, tools/record_scene.py, docs/stages/OPT0.md only
+shasum -a 256 tools/baseline.py
+git diff --stat
 git add tools/baseline.py tools/record_scene.py docs/stages/OPT0.md
-git commit -m "OPT0: realistic scenes (face, real), clip recorder, B17" && git push
-# your clip on the Mac, one run through the tool (you, not the agent; no output of the pictures):
-venv/bin/python tools/baseline.py digest --scene real | head -1     # twice; the same line both times; write it down
+git commit -m "OPT0: realistic scenes (face, real), clip recorder, B17" && git push -u origin stage/OPT0
+for i in 1 2; do venv/bin/python tools/baseline.py digest --scene real | head -1; done
 ```
-**Pi: BEFORE on dev** (the scene option does not exist on `dev`, so BEFORE is the usual one)
+Expected: the hash starts with `5d837b60d761524b`; `git diff --stat` lists only `tools/baseline.py`, `tools/record_scene.py` and `docs/stages/OPT0.md`; the two `digest --scene real` lines are identical (this runs the tool on your clip; the agent never does). Write the digest down.
+
+**6. You, Pi: BEFORE on dev** (the scene option does not exist on `dev`, so this is the usual BEFORE)
 ```bash
-cd ~/glitchbooth && git switch dev && git pull --ff-only && git status -sb    # clean
+cd ~/glitchbooth
+git switch dev && git pull --ff-only && git status -sb
+rm -f docs/stages/.before_pi.json
 sudo systemctl stop glitchbooth.service
-LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT0 --before   # all PASS
+LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT0 --before
 mv docs/stages/OPT0.md /tmp/OPT0_before.md
 git fetch && git switch stage/OPT0 && git pull --ff-only
 cat /tmp/OPT0_before.md >> docs/stages/OPT0.md
 ```
-**Pi: AFTER**
+Expected: `git status -sb` is clean; all checks PASS. The `rm` removes the ignored Pi BEFORE cache of the previous stage.
+
+**7. You, Pi: AFTER**
 ```bash
 LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py pi-check OPT0 --timing --scene real
-# expected: T1, T2, T4 digest 26e04a98e011eb3979c89bfd, T11 PASS (the stage changes no booth code);
-#           "INCONCLUSIVE T4 digest, scene real" with the line NO REFERENCE (recorded only) (the first run has nothing to compare with);
-#           the scene timing block marked "(information only)": the first per-effect milliseconds on real frames
-for i in 1 2; do LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py digest --scene face | head -1; done   # the same line twice
-for i in 1 2; do LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py digest --scene real | head -1; done   # the same line twice; equal to the pi-check line; write it down
+for i in 1 2; do LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py digest --scene face | head -1; done
+for i in 1 2; do LOG_DIR=/tmp/gb_check .venv/bin/python tools/baseline.py digest --scene real | head -1; done
 ```
-**Pi: live reference and the zero-code residual-gap snapshot** (same run; service started, one preview tab, all knobs as the tool asks)
+Expected: T1, T2, T4 (digest `26e04a98e011eb3979c89bfd`) and T11 PASS, because the stage changes no booth code. The scene row "T4 digest, scene real" is INCONCLUSIVE with "NO REFERENCE (recorded only)", because the first run has nothing to compare with. A scene timing block marked "(information only)" shows the first per-effect milliseconds on real frames. Each pair of `digest` lines is identical, and the `real` line equals the digest of the `pi-check` run; write it down.
+
+**8. You, Pi: live reference and the zero-code residual-gap snapshot** (service started, one preview tab open, all knobs as the tool asks)
 ```bash
 sudo systemctl start glitchbooth.service
 .venv/bin/python tools/baseline.py pi-check OPT0 --live --runs 3 --diag --label residual
-# expected: max FPS about 8.85 or higher (DISP2 reference run 8.85), idle about 14.97; the --diag blocks list top -H, clocks, throttling
-# optional, same state: 30 s lock profile at max knobs (py-spy is an outside diagnostic tool, D73):
+```
+Expected: max FPS about 8.85 or higher (the DISP2 run gave 8.85), idle about 14.97; the `--diag` blocks list `top -H`, clocks and throttling. Optional, same state: a 30 s lock profile at max knobs (py-spy is an outside diagnostic tool, D73):
+```bash
 sudo py-spy record --gil -d 30 -r 100 -o /tmp/max_gil.svg -p "$(systemctl show -p MainPID --value glitchbooth.service)"
 ```
 Paste what you want to keep into section 7 of this file (never separate `.txt` files).
-**Pi: push the record**
+
+**9. You, Pi: push the record**
 ```bash
 git add docs/stages/OPT0.md && git commit -m "OPT0: Pi results" && git push origin stage/OPT0
 ```
-**After `accepted OPT0` (Mac)**
+**10. You, Mac, after `accepted OPT0`**
 ```bash
-# bring both result files of the Pi (the live run is the last pi-check there; the scene file is separate and is not overwritten)
 scp 'glitchbooth@<pi-address>:~/glitchbooth/docs/stages/.pi_result_pi_*OPT0.json' docs/stages/
-venv/bin/python tools/baseline.py ref --update OPT0 --scene real            # shows scene_digests.real <null> -> <digest>; type yes
-venv/bin/python tools/baseline.py ref --update OPT0 --include-live          # shows the live diff only (8.36 -> the new numbers); type yes
+venv/bin/python tools/baseline.py ref --update OPT0 --scene real
+venv/bin/python tools/baseline.py ref --update OPT0 --include-live
 git add docs/baseline/reference.json && git commit -m "OPT0: scene and live references" && git push
 ```
-then 13.1 steps 9 to 12 (prompt F, merge, sync). A second `pi-check <ID> --scene real` on the Pi in any later stage now compares with this reference.
-
+Expected: the `scp` brings both Pi result files (the live run is the last `pi-check` there; the scene file is separate and is not overwritten). The first `ref` command shows `scene_digests.real: <null> -> <digest>`; the second shows only the live values (8.36 fps -> the new numbers); each asks you to type `yes`. Then 13.1 steps 9 to 12 (prompt F, merge, sync). A later `pi-check <ID> --scene real` on the Pi now compares with this reference.
 ### 2.5 Rollback
 Before merge: `git switch dev` on either machine. After merge: `git revert --no-edit pre-OPT0..dev`, push, `git pull --ff-only` on the Pi. The stage changes only tools and one new tool file, so the booth never needs a restart for it. The clip and `reference.json` keys (new, optional) are harmless if the tool is reverted.
 
@@ -646,6 +665,39 @@ Before merge: `git switch dev` on either machine. After merge: `git revert --no-
 
 ## 4. Report (agent)  and  Pi verdict (agent, after the Pi record)
 
+1. **Base and result:**
+   - Base: `dev @ a034186` (`tuning.py` SHA-256 `275a7e187eeade13ea2131bf623a833ede66f30b8649f61fdecac0a420f3db73`, unchanged).
+   - `tools/baseline.py`: `b1ea60097df62336ae443456824026865bcbdf85864cc738ec5cb9da70c0f046` (1,761 lines) → `5d837b60d761524ba95b1cd10cc023265c8073bd61cc5364674bf8cd04dd356a` (1,982 lines; `+222/-1` lines, exact match to Section 2.2).
+   - `tools/record_scene.py` (new): `79b3aba6d164a0379ed8d8bde17a31577946354348e2d08cd1768f8523af3577` (129 lines, exact match to Section 2.2).
+   - `docs/baseline/reference.json`: `b80c34af08fdbe441d55dcf2492d59cff642f30758e4c9e377df40fd5048822d` (unchanged).
+   - `git status` / `git diff --stat`: `git` is blocked in the Mac sandbox (`xcode-select` error), so the diff is verified by exact SHA-256 and `patch -p1` against Section 2.2.
+
+2. **What changed, per file:**
+   - `tools/record_scene.py`: created verbatim from Section 2.2 (129 lines). Records lossless `(N, 480, 640, 3)` `uint8` clips outside the repo via the same V4L2 camera path as `hardware/camera.py`.
+   - `tools/baseline.py`: applied the exact diff from Section 2.2 (`+222` lines, `1` existing line changed: `frames[i % 8]` → `frames[i % len(frames)]` in `cmd_timing`). Adds `SCENES`, `_scene_dir`, `_face_frame`, `_load_real_clip`, `_scene_source`, `_scene_frames`, `--scene face|real` on `digest`, `timing`, `pi-check`, and `ref`, B17 (`np.random.seed(11)` in `timed()`), `_ref_update_scene`, and `_run_scene_check`.
+
+3. **Tests run (Mac sandbox, `venv/bin/python`):**
+   - `venv/bin/python tools/baseline.py pi-check OPT0 --before --sandbox`: PASS (T1, T2, T4 `d84ed20a07e6e5b9f6b05560`, T11 `0c768d564d82eac4623d2586` / warmup `52085fa024a839a02323b545`).
+   - `venv/bin/python tools/baseline.py pi-check OPT0 --sandbox`: PASS (T1, T2, T4, T11; digests equal to BEFORE).
+   - `venv/bin/python tools/baseline.py pi-check OPT0 --sandbox --scene face`: PASS (T1, T2, T4, T11 PASS; `T4 digest, scene face`: `INCONCLUSIVE`, `64ecd6d781c51c1e187db1bf`, `NO REFERENCE (recorded only)`).
+   - `venv/bin/python tools/baseline.py watchdog`: PASS (`restart request: ('fault', 1, 'core loop has not completed a pass for 60 s')`, `forced exit codes: [1]`).
+   - `venv/bin/python tools/proof.py undefined`: PASS (`checked 54 file(s) using pyflakes`, includes `tools/record_scene.py`); `py_compile` on `tools/baseline.py` and `tools/record_scene.py`: exit 0.
+   - `digest --scene face` x2: identical (`frames 275 pixel digest 64ecd6d781c51c1e187db1bf`, `scene: face`).
+   - Dummy `/tmp` `real` clip (10 frames of random `uint8`, testing `n % N` wrap across 275 frames) x2: identical (`frames 275 pixel digest 0c1c83d4508feabe51ba056e`).
+   - Negative clip checks (missing file, empty file, wrong dtype `float32`, wrong shape `(2, 240, 320, 3)`, zero frames `(0, 480, 640, 3)`): all 5 exited with code 1 and a single clear error message, no traceback.
+   - `timing --scene face`: exit 0, `_parse_timing_out` parsed `18` effects and `whole` keys `['0', '1023', '512']`.
+   - `.gitignore` check: lines 15 and 20 match `docs/stages/.pi_result_*.json`, so `.pi_result_sandbox_scene_face_OPT0.json` and `.pi_result_pi_scene_real_OPT0.json` are ignored.
+
+4. **Start-up order and thread manifest:** unchanged (no booth or `server.py` code modified).
+
+5. **Out-of-scope / suggested plan or `AGENTS.md` changes:** none.
+
+6. **What could not be tested and why:**
+   - Everything on the Raspberry Pi (T1, T2, T4, T11, `pi-check OPT0 --timing --scene real`, `digest --scene real` on the real clip, live reading `--live --runs 3 --diag --label residual`), the real camera with `tools/record_scene.py`, and the owner's real clip in `~/glitchbooth-scenes/real_frames.npy` (never opened by the agent).
+   - `git` commands (`git status`, `git diff`, `git check-ignore`) could not run inside the Mac sandbox due to `xcode-select`.
+
+7. **OWNER COMMANDS:** see Section 2.4 (unchanged).
+
 ## 5. Sandbox record (MacBook)  <!-- written by pi-check --sandbox; do not edit -->
 
 ## 6. Pi record  <!-- written by pi-check on the Pi; do not edit -->
@@ -656,3 +708,221 @@ Before merge: `git switch dev` on either machine. After merge: `git revert --no-
 Date, accepted references (live reference, `scene_digests.real`), waivers, follow-ups.
 **Plan updates for the owner exception (D88; done by the owner on 16 Dec 2026, check only):** **D88** in section 8 Decisions ("`tools/record_scene.py` is a third tool file by owner exception: it records the real test clip and is kept for later; D54 otherwise stands"); amend D54 where it is quoted: "Decided and in force" line (two tool files only), section 3.1 layout (`tools/ baseline.py proof.py`, and the mermaid box `tools/`), 12.0 rule 5, 13.4 review checklist ("no new test file"), and Part 0 rule 8 in section 15's copy and in Appendix C (and your local `AGENTS.md`), where "at most one extra file" already covers it once named. Also section 12.6/Appendix B if a new tool command is listed; the S12 docs tool listing.
 Other plan sections made stale: 8b backlog (B17 done), 11 roadmap (OPT0 done), 12.9 row, 8a progress; `docs/BASELINE.md` (How to use: `--scene`).
+
+## Pi results (sandbox) — BEFORE
+
+- **Stage:** `OPT0`
+- **Timestamp:** 2026-12-16 10:05:53
+- **Mode:** sandbox
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T1 py_compile | PASS |
+| T2 import + startup | PASS |
+| T4 digest | PASS |
+| T11 ledger + warmup | PASS |
+
+### `py_compile (54 files)`
+```
+compiled 54 file(s)
+```
+### `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python -X importtime -c "..."`
+```
+GB_SYS_MODULES_ORDER=["config", "config.paths", "telemetry", "ops", "ops.logging_setup", "config.env", "config.settings", "tuning", "state", "core", "core.effects", "core.scale", "core.effects.ascii_matrix", "hardware", "hardware.camera", "ops.fsutil", "ops.shutdown", "ops.power", "ops.notice", "hardware.knobs", "ops.sysinfo", "core.effects.crt", "core.noise", "core.effects.bitwise_databend", "core.effects.block_shuffle", "core.effects.chroma_bleed", "core.effects.chroma_shift", "core.effects.contour_ripple", "core.effects.data_mosh", "core.effects.fisheye", "core.effects.jpeg_crush", "core.effects.melt", "core.effects.moire_overlay", "core.effects.packet_corruption", "core.effects.pixellation", "core.palettes", "core.effects.posterize", "core.effects.scanline_ridge", "core.effects.signal_drift", "core.effects.slice_glitch", "core.effects.vertical_roll", "core.pipeline", "ops.health", "server"]
+disabled effects: []
+legacy -X importtime order (diagnostic only): config, config.paths, telemetry, ops, ops.logging_setup, config.env, config.settings, tuning, state, core, core.effects, core.scale, core.effects.ascii_matrix, hardware.camera, ops.fsutil, ops.shutdown, ops.power, ops.notice, hardware.knobs, ops.sysinfo, core.effects.crt, core.noise, core.palettes, core.pipeline, ops.health, server
+```
+### `tools/baseline.py digest`
+```
+frames 275 pixel digest d84ed20a07e6e5b9f6b05560
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+expected digest: d84ed20a07e6e5b9f6b05560
+```
+### `tools/baseline.py ledger (+ --warmup)`
+```
+ledger vectors 60 digest 0c768d564d82eac4623d2586
+wiring: 0:ascii_matrix|1:signal_drift+contour_ripple+fisheye+vertical_roll|2:posterize|3:scanline_ridge|4:pixel_damage+melt+data_mosh|5:chroma_shift+slice_glitch+packet_corruption+block_shuffle+chroma_bleed+bitwise_databend|w:vertical_roll=0.9-1,signal_drift=0-0.8,fisheye=0.7-1,contour_ripple=0.8-1,melt=0.35-1,data_mosh=0.2-1,packet_corruption=0.1-1,block_shuffle=0.7-1,bitwise_databend=0.9-1,chroma_bleed=0.5-1,chroma_shift=0.2-1
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+warmup frames 12 pixel digest 52085fa024a839a02323b545
+expected ledger: 0c768d564d82eac4623d2586 | expected warmup: 52085fa024a839a02323b545
+```
+
+## Pi results (sandbox)
+
+- **Stage:** `OPT0`
+- **Timestamp:** 2026-12-16 10:06:39
+- **Mode:** sandbox
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T1 py_compile | PASS |
+| T2 import + startup | PASS |
+| T4 digest | PASS |
+| T11 ledger + warmup | PASS |
+
+### `py_compile (54 files)`
+```
+compiled 54 file(s)
+```
+### `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python -X importtime -c "..."`
+```
+GB_SYS_MODULES_ORDER=["config", "config.paths", "telemetry", "ops", "ops.logging_setup", "config.env", "config.settings", "tuning", "state", "core", "core.effects", "core.scale", "core.effects.ascii_matrix", "hardware", "hardware.camera", "ops.fsutil", "ops.shutdown", "ops.power", "ops.notice", "hardware.knobs", "ops.sysinfo", "core.effects.crt", "core.noise", "core.effects.bitwise_databend", "core.effects.block_shuffle", "core.effects.chroma_bleed", "core.effects.chroma_shift", "core.effects.contour_ripple", "core.effects.data_mosh", "core.effects.fisheye", "core.effects.jpeg_crush", "core.effects.melt", "core.effects.moire_overlay", "core.effects.packet_corruption", "core.effects.pixellation", "core.palettes", "core.effects.posterize", "core.effects.scanline_ridge", "core.effects.signal_drift", "core.effects.slice_glitch", "core.effects.vertical_roll", "core.pipeline", "ops.health", "server"]
+disabled effects: []
+legacy -X importtime order (diagnostic only): config, config.paths, telemetry, ops, ops.logging_setup, config.env, config.settings, tuning, state, core, core.effects, core.scale, core.effects.ascii_matrix, hardware.camera, ops.fsutil, ops.shutdown, ops.power, ops.notice, hardware.knobs, ops.sysinfo, core.effects.crt, core.noise, core.palettes, core.pipeline, ops.health, server
+```
+### `tools/baseline.py digest`
+```
+frames 275 pixel digest d84ed20a07e6e5b9f6b05560
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+expected digest: d84ed20a07e6e5b9f6b05560
+```
+### `tools/baseline.py ledger (+ --warmup)`
+```
+ledger vectors 60 digest 0c768d564d82eac4623d2586
+wiring: 0:ascii_matrix|1:signal_drift+contour_ripple+fisheye+vertical_roll|2:posterize|3:scanline_ridge|4:pixel_damage+melt+data_mosh|5:chroma_shift+slice_glitch+packet_corruption+block_shuffle+chroma_bleed+bitwise_databend|w:vertical_roll=0.9-1,signal_drift=0-0.8,fisheye=0.7-1,contour_ripple=0.8-1,melt=0.35-1,data_mosh=0.2-1,packet_corruption=0.1-1,block_shuffle=0.7-1,bitwise_databend=0.9-1,chroma_bleed=0.5-1,chroma_shift=0.2-1
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+warmup frames 12 pixel digest 52085fa024a839a02323b545
+expected ledger: 0c768d564d82eac4623d2586 | expected warmup: 52085fa024a839a02323b545
+```
+
+## Pi results (sandbox)
+
+- **Stage:** `OPT0`
+- **Timestamp:** 2026-12-16 10:07:01
+- **Mode:** sandbox
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T1 py_compile | PASS |
+| T2 import + startup | PASS |
+| T4 digest | PASS |
+| T11 ledger + warmup | PASS |
+| T4 digest, scene face | INCONCLUSIVE |
+
+### `py_compile (54 files)`
+```
+compiled 54 file(s)
+```
+### `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python -X importtime -c "..."`
+```
+GB_SYS_MODULES_ORDER=["config", "config.paths", "telemetry", "ops", "ops.logging_setup", "config.env", "config.settings", "tuning", "state", "core", "core.effects", "core.scale", "core.effects.ascii_matrix", "hardware", "hardware.camera", "ops.fsutil", "ops.shutdown", "ops.power", "ops.notice", "hardware.knobs", "ops.sysinfo", "core.effects.crt", "core.noise", "core.effects.bitwise_databend", "core.effects.block_shuffle", "core.effects.chroma_bleed", "core.effects.chroma_shift", "core.effects.contour_ripple", "core.effects.data_mosh", "core.effects.fisheye", "core.effects.jpeg_crush", "core.effects.melt", "core.effects.moire_overlay", "core.effects.packet_corruption", "core.effects.pixellation", "core.palettes", "core.effects.posterize", "core.effects.scanline_ridge", "core.effects.signal_drift", "core.effects.slice_glitch", "core.effects.vertical_roll", "core.pipeline", "ops.health", "server"]
+disabled effects: []
+legacy -X importtime order (diagnostic only): config, config.paths, telemetry, ops, ops.logging_setup, config.env, config.settings, tuning, state, core, core.effects, core.scale, core.effects.ascii_matrix, hardware.camera, ops.fsutil, ops.shutdown, ops.power, ops.notice, hardware.knobs, ops.sysinfo, core.effects.crt, core.noise, core.palettes, core.pipeline, ops.health, server
+```
+### `tools/baseline.py digest`
+```
+frames 275 pixel digest d84ed20a07e6e5b9f6b05560
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+expected digest: d84ed20a07e6e5b9f6b05560
+```
+### `tools/baseline.py ledger (+ --warmup)`
+```
+ledger vectors 60 digest 0c768d564d82eac4623d2586
+wiring: 0:ascii_matrix|1:signal_drift+contour_ripple+fisheye+vertical_roll|2:posterize|3:scanline_ridge|4:pixel_damage+melt+data_mosh|5:chroma_shift+slice_glitch+packet_corruption+block_shuffle+chroma_bleed+bitwise_databend|w:vertical_roll=0.9-1,signal_drift=0-0.8,fisheye=0.7-1,contour_ripple=0.8-1,melt=0.35-1,data_mosh=0.2-1,packet_corruption=0.1-1,block_shuffle=0.7-1,bitwise_databend=0.9-1,chroma_bleed=0.5-1,chroma_shift=0.2-1
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+warmup frames 12 pixel digest 52085fa024a839a02323b545
+expected ledger: 0c768d564d82eac4623d2586 | expected warmup: 52085fa024a839a02323b545
+```
+### `tools/baseline.py digest --scene face`
+```
+frames 275 pixel digest 64ecd6d781c51c1e187db1bf
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+scene: face
+NO REFERENCE (recorded only)
+```
+
+## Pi results (sandbox) — BEFORE
+
+- **Stage:** `OPT0`
+- **Timestamp:** 2026-12-16 10:31:42
+- **Mode:** sandbox
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T1 py_compile | PASS |
+| T2 import + startup | PASS |
+| T4 digest | PASS |
+| T11 ledger + warmup | PASS |
+
+### `py_compile (54 files)`
+```
+compiled 54 file(s)
+```
+### `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python -X importtime -c "..."`
+```
+GB_SYS_MODULES_ORDER=["config", "config.paths", "telemetry", "ops", "ops.logging_setup", "config.env", "config.settings", "tuning", "state", "core", "core.effects", "core.scale", "core.effects.ascii_matrix", "hardware", "hardware.camera", "ops.fsutil", "ops.shutdown", "ops.power", "ops.notice", "hardware.knobs", "ops.sysinfo", "core.effects.crt", "core.noise", "core.effects.bitwise_databend", "core.effects.block_shuffle", "core.effects.chroma_bleed", "core.effects.chroma_shift", "core.effects.contour_ripple", "core.effects.data_mosh", "core.effects.fisheye", "core.effects.jpeg_crush", "core.effects.melt", "core.effects.moire_overlay", "core.effects.packet_corruption", "core.effects.pixellation", "core.palettes", "core.effects.posterize", "core.effects.scanline_ridge", "core.effects.signal_drift", "core.effects.slice_glitch", "core.effects.vertical_roll", "core.pipeline", "ops.health", "server"]
+disabled effects: []
+legacy -X importtime order (diagnostic only): config, config.paths, telemetry, ops, ops.logging_setup, config.env, config.settings, tuning, state, core, core.effects, core.scale, core.effects.ascii_matrix, hardware.camera, ops.fsutil, ops.shutdown, ops.power, ops.notice, hardware.knobs, ops.sysinfo, core.effects.crt, core.noise, core.palettes, core.pipeline, ops.health, server
+```
+### `tools/baseline.py digest`
+```
+frames 275 pixel digest d84ed20a07e6e5b9f6b05560
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+expected digest: d84ed20a07e6e5b9f6b05560
+```
+### `tools/baseline.py ledger (+ --warmup)`
+```
+ledger vectors 60 digest 0c768d564d82eac4623d2586
+wiring: 0:ascii_matrix|1:signal_drift+contour_ripple+fisheye+vertical_roll|2:posterize|3:scanline_ridge|4:pixel_damage+melt+data_mosh|5:chroma_shift+slice_glitch+packet_corruption+block_shuffle+chroma_bleed+bitwise_databend|w:vertical_roll=0.9-1,signal_drift=0-0.8,fisheye=0.7-1,contour_ripple=0.8-1,melt=0.35-1,data_mosh=0.2-1,packet_corruption=0.1-1,block_shuffle=0.7-1,bitwise_databend=0.9-1,chroma_bleed=0.5-1,chroma_shift=0.2-1
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+warmup frames 12 pixel digest 52085fa024a839a02323b545
+expected ledger: 0c768d564d82eac4623d2586 | expected warmup: 52085fa024a839a02323b545
+```
+
+## Pi results (sandbox)
+
+- **Stage:** `OPT0`
+- **Timestamp:** 2026-12-16 10:37:39
+- **Mode:** sandbox
+- **`tuning.py` hash:** `275a7e187eeade13`
+
+| Check | Result |
+|---|---|
+| T1 py_compile | PASS |
+| T2 import + startup | PASS |
+| T4 digest | PASS |
+| T11 ledger + warmup | PASS |
+| T4 digest, scene face | INCONCLUSIVE |
+
+### `py_compile (54 files)`
+```
+compiled 54 file(s)
+```
+### `/Users/gelerli/Desktop/glitch-booth-git/venv/bin/python -X importtime -c "..."`
+```
+GB_SYS_MODULES_ORDER=["config", "config.paths", "telemetry", "ops", "ops.logging_setup", "config.env", "config.settings", "tuning", "state", "core", "core.effects", "core.scale", "core.effects.ascii_matrix", "hardware", "hardware.camera", "ops.fsutil", "ops.shutdown", "ops.power", "ops.notice", "hardware.knobs", "ops.sysinfo", "core.effects.crt", "core.noise", "core.effects.bitwise_databend", "core.effects.block_shuffle", "core.effects.chroma_bleed", "core.effects.chroma_shift", "core.effects.contour_ripple", "core.effects.data_mosh", "core.effects.fisheye", "core.effects.jpeg_crush", "core.effects.melt", "core.effects.moire_overlay", "core.effects.packet_corruption", "core.effects.pixellation", "core.palettes", "core.effects.posterize", "core.effects.scanline_ridge", "core.effects.signal_drift", "core.effects.slice_glitch", "core.effects.vertical_roll", "core.pipeline", "ops.health", "server"]
+disabled effects: []
+legacy -X importtime order (diagnostic only): config, config.paths, telemetry, ops, ops.logging_setup, config.env, config.settings, tuning, state, core, core.effects, core.scale, core.effects.ascii_matrix, hardware.camera, ops.fsutil, ops.shutdown, ops.power, ops.notice, hardware.knobs, ops.sysinfo, core.effects.crt, core.noise, core.palettes, core.pipeline, ops.health, server
+```
+### `tools/baseline.py digest`
+```
+frames 275 pixel digest d84ed20a07e6e5b9f6b05560
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+expected digest: d84ed20a07e6e5b9f6b05560
+```
+### `tools/baseline.py ledger (+ --warmup)`
+```
+ledger vectors 60 digest 0c768d564d82eac4623d2586
+wiring: 0:ascii_matrix|1:signal_drift+contour_ripple+fisheye+vertical_roll|2:posterize|3:scanline_ridge|4:pixel_damage+melt+data_mosh|5:chroma_shift+slice_glitch+packet_corruption+block_shuffle+chroma_bleed+bitwise_databend|w:vertical_roll=0.9-1,signal_drift=0-0.8,fisheye=0.7-1,contour_ripple=0.8-1,melt=0.35-1,data_mosh=0.2-1,packet_corruption=0.1-1,block_shuffle=0.7-1,bitwise_databend=0.9-1,chroma_bleed=0.5-1,chroma_shift=0.2-1
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+warmup frames 12 pixel digest 52085fa024a839a02323b545
+expected ledger: 0c768d564d82eac4623d2586 | expected warmup: 52085fa024a839a02323b545
+```
+### `tools/baseline.py digest --scene face`
+```
+frames 275 pixel digest 64ecd6d781c51c1e187db1bf
+disabled effects: []
+labels: ['ASCII Matrix', 'Signal Drift', 'Posterize', 'Scanline Ridge', 'Pixel Damage', 'Chroma Shift']
+scene: face
+NO REFERENCE (recorded only)
+```
