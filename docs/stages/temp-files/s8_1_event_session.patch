@@ -140,18 +140,17 @@ index 0000000..ddba27b
 +    )
 +    return True
 diff --git a/server.py b/server.py
-index be04a16..4720ea6 100644
+index be04a16..defe64d 100644
 --- a/server.py
 +++ b/server.py
-@@ -156,58 +156,9 @@ from config.settings import (
+@@ -156,57 +156,14 @@ from config.settings import (
  )
  
  
 -def _normalize_slug(slug) -> str:
 -    return (slug or "").strip().strip("/")
-+from booth.event import current_event_slug, get_ik_target_folder, get_landing_url
- 
- 
+-
+-
 -def current_event_slug() -> str:
 -    return _normalize_slug(EVENT_SLUG)
 -
@@ -193,17 +192,23 @@ index be04a16..4720ea6 100644
 -        return f"{domain}/{slug}/p/{ts}"
 -    return f"{domain}/p/{ts}"
 -
--
++from booth.event import (
++    _normalize_slug,
++    current_event_slug,
++    get_ik_clean_folder,
++    get_ik_target_folder,
++    get_landing_url,
++)
+ 
 -if not re.fullmatch(r"[A-Za-z0-9._-]*", current_event_slug()):
 -    logger.warning(
 -        "[CONFIG] EVENT_SLUG=%r contains characters other than letters, digits, '.', '_' and '-'. It is used exactly as written; check that it matches the website's slug.",
 -        EVENT_SLUG,
 -    )
--
+ 
  for _name, _ok in (
      ("IDLE_SYNC_INTERVAL", IDLE_SYNC_INTERVAL >= 1),
-     ("IDLE_SYNC_MAX_PER_PASS", IDLE_SYNC_MAX_PER_PASS >= 1),
-@@ -508,19 +459,7 @@ MSG_PRINT_RETRY = "BASKIDA BİR SORUN YAŞANDI :( TEKRAR DENİYORUM!"
+@@ -508,19 +465,7 @@ MSG_PRINT_RETRY = "BASKIDA BİR SORUN YAŞANDI :( TEKRAR DENİYORUM!"
  MSG_PRINT_FAILED = "BASKIDA BİR SORUN YAŞANDI :("
  
  
@@ -224,7 +229,7 @@ index be04a16..4720ea6 100644
  
  
  # Session notices (set_notice, current_notice and helpers) live in ops/notice.py.
-@@ -533,35 +472,6 @@ from ops.notice import (
+@@ -533,35 +478,6 @@ from ops.notice import (
  )
  
  
@@ -260,7 +265,7 @@ index be04a16..4720ea6 100644
  def enqueue_print(ts, source, wait=0.0):
      # Returns "queued", "duplicate" (already queued or printing) or "busy" (queue full).
      with _print_ids_lock:
-@@ -1081,10 +991,6 @@ from ops.sysinfo import network_status_worker, telemetry_worker
+@@ -1081,10 +997,6 @@ from ops.sysinfo import network_status_worker, telemetry_worker
  # ==================================================
  
  
@@ -271,7 +276,7 @@ index be04a16..4720ea6 100644
  # The other effects, the pipeline and the CRT overlay live in core/. Importing the pipeline
  # imports every effect module in alphabetical order; the data-mosh and posterize engines are
  # created at that import, between init_ascii_tiles() and rebuild_effect_plan() as before.
-@@ -3111,14 +3017,6 @@ def _power_error(message, status=500):
+@@ -3111,14 +3023,6 @@ def _power_error(message, status=500):
      return jsonify({"status": "error", "message": message}), status
  
  
