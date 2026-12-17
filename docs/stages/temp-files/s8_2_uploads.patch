@@ -1,0 +1,1786 @@
+diff --git a/booth/uploads/__init__.py b/booth/uploads/__init__.py
+new file mode 100644
+index 0000000..5cad611
+--- /dev/null
++++ b/booth/uploads/__init__.py
+@@ -0,0 +1 @@
++"""Uploads: the pending list, ImageKit, the upload worker and the idle sync."""
+diff --git a/booth/uploads/idle_sync.py b/booth/uploads/idle_sync.py
+new file mode 100644
+index 0000000..699bb28
+--- /dev/null
++++ b/booth/uploads/idle_sync.py
+@@ -0,0 +1,230 @@
++"""Retries the pending uploads while the booth is idle.
++
++Moved from server.py unchanged (S8).
++"""
++
++import logging
++import os
++import time
++
++import requests
++
++from booth.event import get_ik_target_folder
++from booth.uploads.imagekit import ik_upload, jpeg_file_usable
++from booth.uploads.ledger import (
++    backoff_active,
++    claim_upload,
++    clear_rejections,
++    ledger_snapshot,
++    ledger_to_unresolved,
++    note_rejection,
++    release_upload,
++)
++from booth.uploads.upload_worker import (
++    _clean_stage_needed,
++    _finish_clean,
++    upload_clean_capture,
++)
++from config.paths import ARCHIVE_DIR, CAPTURE_DIR
++from config.settings import (
++    IDLE_SYNC_INTERVAL,
++    IDLE_SYNC_MAX_PER_PASS,
++    IK_UPLOADS_ENABLED,
++    UPLOAD_AUTH_BACKOFF,
++    UPLOAD_REJECT_LIMIT,
++)
++from ops.logging_setup import log_throttled
++from state import (
++    ACTIVE_SESSION,
++    NETWORK_OFFLINE,
++    SHUTDOWN_EVENT,
++    UPLOAD_SWITCH_ON,
++    mode_lock,
++    upload_queue,
++)
++
++logger = logging.getLogger("glitchbooth.booth.uploads.idle_sync")
++
++
++_auth_blocked_until = 0.0
++
++
++def _booth_idle_for_sync():
++    # The idle sync only runs while the booth is in live mode and no upload is waiting, so a
++    # visitor's own upload never competes with a backlog for bandwidth.
++    if not upload_queue.empty():
++        return False
++    with mode_lock:
++        return ACTIVE_SESSION["mode"] == "live"
++
++
++def _find_color_file(ts):
++    for folder in (CAPTURE_DIR, ARCHIVE_DIR):
++        path = os.path.join(folder, f"{ts}_color.jpg")
++        if os.path.exists(path):
++            return path
++    return None
++
++
++def _sync_failure(entry, result, detail):
++    # Turns a failed upload into an outcome for the pass: "retry", "auth" or "rejected".
++    global _auth_blocked_until
++    if result == "retry":
++        NETWORK_OFFLINE.set()
++        log_throttled(
++            logger,
++            logging.WARNING,
++            "idle-sync-retry",
++            300.0,
++            "[IDLE SYNC] Upload of session %s not confirmed: %s",
++            entry.id,
++            detail,
++        )
++        return "retry"
++    if result == "auth":
++        _auth_blocked_until = time.monotonic() + max(0, UPLOAD_AUTH_BACKOFF)
++        log_throttled(
++            logger,
++            logging.CRITICAL,
++            "ik-auth",
++            3600.0,
++            "[IDLE SYNC] ImageKit refused the key (%s): uploads are blocked, captures stay pending",
++            detail,
++        )
++        return "auth"
++    count = note_rejection(entry.id)
++    log_throttled(
++        logger,
++        logging.WARNING,
++        f"idle-sync-rejected-{entry.id}",
++        300.0,
++        "[IDLE SYNC] Upload of session %s rejected (%s); rejection %d of %d",
++        entry.id,
++        detail,
++        count,
++        UPLOAD_REJECT_LIMIT,
++    )
++    if count >= UPLOAD_REJECT_LIMIT:
++        ledger_to_unresolved(
++            entry.id, entry.slug, f"rejected {count} times, last: {detail}"
++        )
++    return "rejected"
++
++
++def _sync_entry(http, entry):
++    # Uploads one pending capture. Returns (outcome, progressed): outcome is "ok", "retry",
++    # "auth", "rejected" or "unresolved"; progressed is True if something was confirmed.
++    progressed = False
++    if not entry.clean_only:
++        path = _find_color_file(entry.id)
++        if path is None:
++            ledger_to_unresolved(
++                entry.id,
++                entry.slug,
++                "colour file not found in captures/ or captures_archive/",
++            )
++            return "unresolved", False
++        if not jpeg_file_usable(path):
++            ledger_to_unresolved(
++                entry.id, entry.slug, f"colour file is empty or not a JPEG: {path}"
++            )
++            return "unresolved", False
++        result, detail = ik_upload(
++            http,
++            path,
++            f"{entry.id}_color.jpg",
++            get_ik_target_folder(entry.slug),
++            (4, 10),
++        )
++        if result != "ok":
++            return _sync_failure(entry, result, detail), False
++        NETWORK_OFFLINE.clear()
++        clear_rejections(entry.id)
++        progressed = True
++        logger.info("[IDLE SYNC] Session %s uploaded (fileId %s)", entry.id, detail)
++        if not _clean_stage_needed(entry.id):
++            return "ok", True
++    result = upload_clean_capture(entry.id, entry.slug, http, attempts=1)
++    if result in ("ok", "none"):
++        _finish_clean(entry.id, entry.slug, result)
++        return "ok", True
++    if result == "rejected":
++        _finish_clean(entry.id, entry.slug, result)
++        return "rejected", progressed
++    return _sync_failure(entry, result, "clean photo"), progressed
++
++
++def _idle_sync_pass(http):
++    # One pass over the ledger: a snapshot, uploads outside every lock, and each confirmed
++    # capture removed from the CURRENT ledger (entries added meanwhile survive).
++    progressed = False
++    attempted = 0
++    for entry in ledger_snapshot():
++        if attempted >= max(1, int(IDLE_SYNC_MAX_PER_PASS)) or SHUTDOWN_EVENT.is_set():
++            break
++        if not _booth_idle_for_sync():
++            break  # a visitor started: stop between entries
++        if backoff_active(entry.id) or not claim_upload(entry.id):
++            continue
++        attempted += 1
++        try:
++            outcome, did = _sync_entry(http, entry)
++        finally:
++            release_upload(entry.id)
++        progressed = progressed or did
++        if outcome in ("retry", "auth"):
++            break  # the network or the service is the problem: stop this pass
++    return progressed
++
++
++def idle_sync_worker():
++    http = requests.Session()
++    try:
++        _idle_sync_loop(http)
++    finally:
++        http.close()
++
++
++def _idle_sync_loop(http):
++
++    # Low-priority background worker that retries the captures recorded in pending_uploads.txt
++    # when the link recovers (and after a restart).
++
++    logger.info("[INIT] Idle sync worker (pending upload retries): active.")
++    interval = max(1.0, float(IDLE_SYNC_INTERVAL))
++    next_wait = interval
++
++    while not SHUTDOWN_EVENT.is_set():
++        try:
++            if SHUTDOWN_EVENT.wait(timeout=next_wait):
++                break
++            next_wait = interval
++
++            if not IK_UPLOADS_ENABLED:
++                log_throttled(
++                    logger,
++                    logging.CRITICAL,
++                    "no-ik-key",
++                    3600.0,
++                    "[IDLE SYNC] IK_PRIVATE_KEY is not set: uploads are OFF, captures stay in the pending list",
++                )
++                continue
++            if not UPLOAD_SWITCH_ON.is_set():
++                continue  # the upload switch is OFF: the pending list waits
++            if time.monotonic() < _auth_blocked_until:
++                continue
++            if not _booth_idle_for_sync():
++                next_wait = min(interval, 5.0)
++                continue
++            if _idle_sync_pass(http):
++                next_wait = 2.0  # a backlog drains without waiting a full interval
++
++        except Exception:
++            log_throttled(
++                logger,
++                logging.ERROR,
++                "idle-sync-fault",
++                300.0,
++                "[IDLE SYNC] Worker exception",
++                exc_info=True,
++            )
+diff --git a/booth/uploads/imagekit.py b/booth/uploads/imagekit.py
+new file mode 100644
+index 0000000..7593749
+--- /dev/null
++++ b/booth/uploads/imagekit.py
+@@ -0,0 +1,102 @@
++"""The ImageKit upload call and how its answer is read.
++
++Moved from server.py unchanged (S8).
++"""
++
++import logging
++import os
++
++from config.settings import IK_AUTH_STRING, IK_UPLOAD_URL, UPLOAD_VALIDATE_RESPONSE
++from ops.logging_setup import log_throttled
++
++logger = logging.getLogger("glitchbooth.booth.uploads.imagekit")
++
++
++def interpret_upload_response(response, remote_filename):
++    # ("ok", fileId) | ("retry", why) | ("auth", why) | ("rejected", why)
++    code = response.status_code
++    if code == 200:
++        if not UPLOAD_VALIDATE_RESPONSE:
++            return "ok", "(answer not checked)"
++        try:
++            data = response.json()
++        except Exception:
++            return (
++                "retry",
++                "HTTP 200 but the body is not JSON (captive portal or proxy?)",
++            )
++        if not isinstance(data, dict):
++            return "retry", "HTTP 200 but the JSON is not an object"
++        file_id = data.get("fileId")
++        if not isinstance(file_id, str) or not file_id.strip():
++            return "retry", "HTTP 200 but the answer has no fileId"
++        path = data.get("filePath")
++        if not isinstance(path, str) or not path.endswith("/" + remote_filename):
++            return (
++                "retry",
++                f"HTTP 200 but filePath {path!r} does not end with /{remote_filename}",
++            )
++        return "ok", file_id
++    if code in (401, 403):
++        return "auth", f"HTTP {code}: ImageKit refused the key"
++    if code in (408, 429) or code >= 500:
++        return "retry", f"HTTP {code}"
++    return "rejected", f"HTTP {code}"
++
++
++def ik_upload(http, local_path, remote_filename, folder, timeout):
++    # The one upload function (processed photo, clean photo, idle sync).
++    # Returns (result, detail) with result "ok", "retry", "auth" or "rejected".
++    try:
++        with open(local_path, "rb") as f:
++            files = {
++                "file": (remote_filename, f, "image/jpeg"),
++                "fileName": (None, remote_filename),
++                "useUniqueFileName": (None, "false"),
++                "folder": (None, folder),
++            }
++            headers = {"Authorization": f"Basic {IK_AUTH_STRING}"}
++            response = http.post(
++                IK_UPLOAD_URL, headers=headers, files=files, timeout=timeout
++            )
++    except Exception as exc:
++        return "retry", f"{type(exc).__name__}: {exc}"
++    result, detail = interpret_upload_response(response, remote_filename)
++    if result == "retry" and response.status_code == 200:
++        log_throttled(
++            logger,
++            logging.WARNING,
++            "upload-bad-answer",
++            300.0,
++            "[UPLOAD] Unexpected answer from ImageKit (%s). Body starts: %r",
++            detail,
++            response.text[:200],
++        )
++    elif result == "ok" and UPLOAD_VALIDATE_RESPONSE:
++        try:
++            returned = response.json().get("filePath", "")
++        except Exception:
++            returned = ""
++        if returned != f"{folder}/{remote_filename}":
++            log_throttled(
++                logger,
++                logging.WARNING,
++                "upload-path-differs",
++                300.0,
++                "[UPLOAD] ImageKit stored %r but %r was expected",
++                returned,
++                f"{folder}/{remote_filename}",
++            )
++    return result, detail
++
++
++def jpeg_file_usable(path):
++    # Exists, is not empty and starts with the JPEG marker (a file that was not fsynced may not
++    # have survived a power cut intact).
++    try:
++        if os.path.getsize(path) <= 0:
++            return False
++        with open(path, "rb") as f:
++            return f.read(2) == b"\xff\xd8"
++    except OSError:
++        return False
+diff --git a/booth/uploads/ledger.py b/booth/uploads/ledger.py
+new file mode 100644
+index 0000000..0cc5544
+--- /dev/null
++++ b/booth/uploads/ledger.py
+@@ -0,0 +1,332 @@
++"""The pending-upload list, the in-flight claims and the rejection back-off.
++
++Moved from server.py unchanged (S8).
++"""
++
++import logging
++import os
++import re
++import threading
++import time
++from collections import namedtuple
++from urllib.parse import quote, unquote
++
++from booth.event import _normalize_slug
++from config.paths import (
++    ARCHIVE_DIR,
++    CAPTURE_DIR,
++    NAKED_ARCHIVE_DIR,
++    NAKED_DIR,
++    PENDING_LEDGER_PATH,
++    ROOT_DIR,
++    SAVED_DIR,
++    UNRESOLVED_LEDGER_PATH,
++)
++from config.settings import LEGACY_LEDGER_SLUG, UPLOAD_REJECT_BACKOFF
++from ops.fsutil import _fsync_dir, atomic_write_bytes
++from state import cache_file_lock
++
++logger = logging.getLogger("glitchbooth.booth.uploads.ledger")
++
++
++# UPLOAD LEDGER, ATOMIC FILE WRITES, UPLOAD RESULTS
++# ==================================================
++# pending_uploads.txt is the single record of captures that are not fully uploaded yet. One
++# line per capture: "<id>|<slug>" (the slug is percent-encoded), or "<id>|<slug>|c" when only
++# the clean photo is left. A bare "<id>" is a legacy line written before slugs existed.
++# Rules for every helper below:
++#   - the whole read-modify-write happens under cache_file_lock, and the lock is never nested;
++#   - no network call is ever made while the lock is held;
++#   - removals rewrite through a temp file in the same folder and os.replace, so a reader (or a
++#     power cut) sees the old file or the complete new one;
++#   - a line only counts once its newline is there (a cut-off last line is never trusted);
++#   - lines that cannot be read are moved to unresolved_uploads.txt, never silently dropped.
++
++LedgerEntry = namedtuple("LedgerEntry", "id slug clean_only legacy")
++
++
++_LEDGER_ID_RE = re.compile(r"[0-9]{1,20}")
++
++
++def _ledger_format(entry_id, slug, clean_only=False):
++    return f"{entry_id}|{quote(slug or '', safe='')}" + ("|c" if clean_only else "")
++
++
++def _ledger_parse(line):
++    # A LedgerEntry, None for a blank line, or a string with the reason the line is bad.
++    line = line.strip()
++    if not line:
++        return None
++    parts = line.split("|")
++    if not _LEDGER_ID_RE.fullmatch(parts[0]):
++        return "id is not 1-20 digits"
++    if len(parts) == 1:
++        return LedgerEntry(parts[0], _normalize_slug(LEGACY_LEDGER_SLUG), False, True)
++    if len(parts) == 2:
++        return LedgerEntry(parts[0], unquote(parts[1]), False, False)
++    if len(parts) == 3 and parts[2] == "c":
++        return LedgerEntry(parts[0], unquote(parts[1]), True, False)
++    return "unknown format"
++
++
++def _ledger_read_locked():
++    # (entries without duplicates in file order, [(raw line, reason)] for bad lines)
++    try:
++        with open(PENDING_LEDGER_PATH, "r", encoding="utf-8", errors="replace") as f:
++            text = f.read()
++    except FileNotFoundError:
++        return [], []
++    entries, bad, index = [], [], {}
++    pieces = text.split("\n")
++    if text and not text.endswith("\n"):
++        # The last piece may be cut off (a power cut in the middle of an append); a cut-off
++        # slug would be wrong, so it is not accepted.
++        bad.append((pieces.pop().strip(), "incomplete last line (no newline)"))
++    for raw in pieces:
++        parsed = _ledger_parse(raw)
++        if parsed is None:
++            continue
++        if isinstance(parsed, str):
++            bad.append((raw.strip(), parsed))
++            continue
++        if parsed.id in index:
++            # The same capture twice: keep the first; "colour still pending" wins.
++            old = entries[index[parsed.id]]
++            entries[index[parsed.id]] = old._replace(
++                clean_only=old.clean_only and parsed.clean_only
++            )
++            continue
++        index[parsed.id] = len(entries)
++        entries.append(parsed)
++    return entries, bad
++
++
++def _unresolved_append_locked(rows):
++    if not rows:
++        return
++    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
++    with open(UNRESOLVED_LEDGER_PATH, "a", encoding="utf-8") as f:
++        for ident, slug, reason in rows:
++            f.write(
++                f"{ident}|{quote(slug or '', safe='')}|{quote(reason, safe=' /,:()._-')}|{stamp}\n"
++            )
++        f.flush()
++        os.fsync(f.fileno())
++
++
++def _ledger_write_locked(entries, bad):
++    # Lines that cannot be read go to the unresolved file first, then the ledger is replaced.
++    _unresolved_append_locked(
++        [
++            (quote(raw, safe=""), "", f"unreadable ledger line: {why}")
++            for raw, why in bad
++        ]
++    )
++    data = "".join(
++        _ledger_format(e.id, e.slug, e.clean_only) + "\n" for e in entries
++    ).encode("utf-8")
++    atomic_write_bytes(PENDING_LEDGER_PATH, data, fsync=True)
++    _fsync_dir(PENDING_LEDGER_PATH)
++
++
++def ledger_snapshot():
++    with cache_file_lock:
++        return _ledger_read_locked()[0]
++
++
++def ledger_get(entry_id):
++    for entry in ledger_snapshot():
++        if entry.id == entry_id:
++            return entry
++    return None
++
++
++def ledger_contains(entry_id):
++    return ledger_get(entry_id) is not None
++
++
++def ledger_add(entry_id, slug):
++    # Appends one line and fsyncs it. False when the capture is already in the ledger.
++    with cache_file_lock:
++        entries, bad = _ledger_read_locked()
++        if any(e.id == entry_id for e in entries):
++            return False
++        if bad:
++            _ledger_write_locked(entries, bad)  # clears a cut-off tail first
++        existed = os.path.exists(PENDING_LEDGER_PATH)
++        with open(PENDING_LEDGER_PATH, "a", encoding="utf-8") as f:
++            f.write(_ledger_format(entry_id, slug) + "\n")
++            f.flush()
++            os.fsync(f.fileno())
++        if not existed:
++            _fsync_dir(PENDING_LEDGER_PATH)
++        return True
++
++
++def ledger_remove(ids):
++    # Removes exactly these ids from the CURRENT file. Returns how many were removed.
++    ids = set(ids)
++    if not ids:
++        return 0
++    with cache_file_lock:
++        entries, bad = _ledger_read_locked()
++        keep = [e for e in entries if e.id not in ids]
++        removed = len(entries) - len(keep)
++        if removed or bad:
++            _ledger_write_locked(keep, bad)
++        return removed
++
++
++def ledger_set_clean_only(entry_id, clean_only):
++    # Marks a capture as "only the clean photo is left" (or back).
++    with cache_file_lock:
++        entries, bad = _ledger_read_locked()
++        out, changed = [], False
++        for e in entries:
++            if e.id == entry_id and e.clean_only != clean_only:
++                e, changed = e._replace(clean_only=clean_only), True
++            out.append(e)
++        if changed or bad:
++            _ledger_write_locked(out, bad)
++        return changed
++
++
++def ledger_to_unresolved(entry_id, slug, reason):
++    # Unresolved list first (fsynced), then out of the ledger.
++    with cache_file_lock:
++        _unresolved_append_locked([(entry_id, slug, reason)])
++        entries, bad = _ledger_read_locked()
++        keep = [e for e in entries if e.id != entry_id]
++        if len(keep) != len(entries) or bad:
++            _ledger_write_locked(keep, bad)
++    logger.error(
++        "[LEDGER] Capture %s (slug %r) moved to %s: %s",
++        entry_id,
++        slug,
++        UNRESOLVED_LEDGER_PATH,
++        reason,
++    )
++
++
++def ledger_startup_check():
++    # Runs once before any worker starts: stale temp files out, unreadable lines to the
++    # unresolved list, legacy bare ids made explicit, and a summary of what is waiting.
++    removed_tmp = 0
++    for directory in (
++        ROOT_DIR,
++        CAPTURE_DIR,
++        SAVED_DIR,
++        NAKED_DIR,
++        ARCHIVE_DIR,
++        NAKED_ARCHIVE_DIR,
++    ):
++        try:
++            names = os.listdir(directory)
++        except OSError:
++            continue
++        for name in names:
++            stale = name.endswith(".tmp") and (
++                directory != ROOT_DIR or name.startswith("pending_uploads")
++            )
++            if stale or (directory == ROOT_DIR and name == "pending_uploads.tmp"):
++                try:
++                    os.remove(os.path.join(directory, name))
++                    removed_tmp += 1
++                except OSError:
++                    pass
++    with cache_file_lock:
++        entries, bad = _ledger_read_locked()
++        legacy = [e.id for e in entries if e.legacy]
++        for raw, why in bad:
++            logger.error(
++                "[LEDGER] Unreadable line %r (%s): moved to %s",
++                raw,
++                why,
++                UNRESOLVED_LEDGER_PATH,
++            )
++        if legacy:
++            logger.warning(
++                "[LEDGER] %d legacy line(s) without a slug are treated as slug %r: %s",
++                len(legacy),
++                _normalize_slug(LEGACY_LEDGER_SLUG),
++                legacy[:5],
++            )
++        if bad or legacy:
++            _ledger_write_locked([e._replace(legacy=False) for e in entries], bad)
++    by_slug = {}
++    for e in entries:
++        by_slug[e.slug or "no event"] = by_slug.get(e.slug or "no event", 0) + 1
++    unresolved = 0
++    try:
++        with open(UNRESOLVED_LEDGER_PATH, "r", encoding="utf-8", errors="replace") as f:
++            unresolved = sum(1 for line in f if line.strip())
++    except OSError:
++        pass
++    logger.info(
++        "[LEDGER] %d pending (%s), %d line(s) in %s, %d stale temp file(s) removed",
++        len(entries),
++        ", ".join(f"{k}: {v}" for k, v in sorted(by_slug.items())) or "none",
++        unresolved,
++        UNRESOLVED_LEDGER_PATH,
++        removed_tmp,
++    )
++    if unresolved:
++        logger.warning(
++            "[LEDGER] %s holds %d capture(s) that need a look",
++            UNRESOLVED_LEDGER_PATH,
++            unresolved,
++        )
++
++
++# In-flight claims: the upload worker and the idle sync must never upload the same capture at
++# the same time. Whoever claims an id uploads it; the other one skips it.
++_inflight_ids = set()
++
++
++_inflight_lock = threading.Lock()
++
++
++def claim_upload(entry_id):
++    with _inflight_lock:
++        if entry_id in _inflight_ids:
++            return False
++        _inflight_ids.add(entry_id)
++        return True
++
++
++def release_upload(entry_id):
++    with _inflight_lock:
++        _inflight_ids.discard(entry_id)
++
++
++def inflight_snapshot():
++    with _inflight_lock:
++        return set(_inflight_ids)
++
++
++# Rejections (HTTP 400, 404, 413 ...) per capture: how often, and when it may be tried again.
++_upload_rejects = {}
++
++
++_upload_rejects_lock = threading.Lock()
++
++
++def note_rejection(entry_id):
++    # Returns how many times this capture has been rejected, and starts its backoff.
++    with _upload_rejects_lock:
++        count = _upload_rejects.get(entry_id, (0, 0.0))[0] + 1
++        steps = tuple(UPLOAD_REJECT_BACKOFF) or (300,)
++        wait = steps[min(count, len(steps)) - 1]
++        _upload_rejects[entry_id] = (count, time.monotonic() + wait)
++        return count
++
++
++def backoff_active(entry_id):
++    with _upload_rejects_lock:
++        entry = _upload_rejects.get(entry_id)
++        return bool(entry) and time.monotonic() < entry[1]
++
++
++def clear_rejections(entry_id):
++    with _upload_rejects_lock:
++        _upload_rejects.pop(entry_id, None)
+diff --git a/booth/uploads/upload_worker.py b/booth/uploads/upload_worker.py
+new file mode 100644
+index 0000000..c197de5
+--- /dev/null
++++ b/booth/uploads/upload_worker.py
+@@ -0,0 +1,261 @@
++"""The worker that uploads a new capture, and the clean-photo upload.
++
++Moved from server.py unchanged (S8).
++"""
++
++import logging
++import os
++import queue
++import threading
++import time
++
++import requests
++
++from booth.event import get_ik_clean_folder, get_ik_target_folder
++from booth.session import session_update
++from booth.uploads.imagekit import ik_upload, jpeg_file_usable
++from booth.uploads.ledger import (
++    claim_upload,
++    clear_rejections,
++    ledger_add,
++    ledger_get,
++    ledger_remove,
++    ledger_set_clean_only,
++    ledger_to_unresolved,
++    note_rejection,
++    release_upload,
++)
++from config.paths import CAPTURE_DIR, NAKED_DIR
++from config.settings import IK_UPLOADS_ENABLED, UPLOAD_REJECT_LIMIT
++from ops.logging_setup import log_throttled
++from state import NETWORK_OFFLINE, SHUTDOWN_EVENT, UPLOAD_SWITCH_ON, upload_queue
++
++logger = logging.getLogger("glitchbooth.booth.uploads.upload_worker")
++
++
++def _clean_file_path(ts):
++    return os.path.join(NAKED_DIR, f"{ts}_clean.jpg")
++
++
++def upload_clean_capture(ts, slug, http, attempts=2):
++    # Uploads <ts>_clean.jpg to the clean ImageKit folder of the capture's event. Returns "none"
++    # (no usable clean file: nothing to upload), "ok", "retry", "auth" or "rejected". It never
++    # raises; a failed clean upload never affects the processed upload, the print or the session.
++    path = _clean_file_path(ts)
++    if not jpeg_file_usable(path):
++        logger.debug("[CLEAN UPLOAD] No usable clean file for session %s; skipping", ts)
++        return "none"
++    if not IK_UPLOADS_ENABLED:
++        return "retry"
++    result, detail = "retry", ""
++    for attempt in range(1, attempts + 1):
++        try:
++            result, detail = ik_upload(
++                http, path, f"{ts}_clean.jpg", get_ik_clean_folder(slug), (3, 8)
++            )
++        except Exception as exc:
++            result, detail = "retry", f"{type(exc).__name__}: {exc}"
++        if result == "ok":
++            logger.info("[CLEAN UPLOAD] Session %s uploaded", ts)
++            return "ok"
++        logger.warning(
++            "[CLEAN UPLOAD] Session %s not confirmed: %s (attempt %d of %d)",
++            ts,
++            detail,
++            attempt,
++            attempts,
++        )
++        if result != "retry" or attempt >= attempts:
++            break
++        time.sleep(2)
++    return result
++
++
++def _clean_stage_needed(ts):
++    # The processed photo is confirmed. If there is a usable clean photo, the capture stays in the
++    # ledger as "clean only" until that is confirmed too; otherwise it is finished.
++    if jpeg_file_usable(_clean_file_path(ts)):
++        ledger_set_clean_only(ts, True)
++        return True
++    ledger_remove({ts})
++    return False
++
++
++def _finish_clean(ts, slug, result):
++    # Applies the result of a clean upload to the ledger.
++    if result in ("ok", "none"):
++        ledger_remove({ts})
++        clear_rejections(ts)
++    elif result == "rejected":
++        if note_rejection(ts) >= UPLOAD_REJECT_LIMIT:
++            ledger_to_unresolved(
++                ts, slug, f"clean photo rejected {UPLOAD_REJECT_LIMIT} times"
++            )
++    else:
++        logger.warning(
++            "[CLEAN UPLOAD] Session %s: the clean photo stays pending; the idle sync retries it",
++            ts,
++        )
++
++
++def _clean_upload_job(ts, slug):
++    # Own short-lived thread, so even a hanging clean upload cannot delay the upload worker.
++    # The upload worker hands its claim on this capture over to this thread.
++    http = requests.Session()
++    try:
++        _finish_clean(ts, slug, upload_clean_capture(ts, slug, http))
++    except Exception:
++        logger.exception("[CLEAN UPLOAD] Unexpected failure for session %s", ts)
++    finally:
++        release_upload(ts)
++        http.close()
++
++
++# CLOUD INTERFACE BACKGROUND ENGINE
++# ==================================================
++
++
++MAX_UPLOAD_ATTEMPTS = 2
++
++
++def _upload_processed(http, ts, slug, recorded):
++    # Uploads the processed photo of one capture. Returns True when the claim on the capture was
++    # handed over to a clean-upload thread (which then releases it).
++    local_path = os.path.join(CAPTURE_DIR, f"{ts}_color.jpg")
++    session_update(ts, upload_status="UPLOADING")
++    result, detail = "retry", "uploads are off (no IK_PRIVATE_KEY)"
++
++    if IK_UPLOADS_ENABLED:
++        if not jpeg_file_usable(local_path):
++            logger.error("[UPLOAD] Colour file of session %s is missing or empty", ts)
++            session_update(ts, upload_status="FAILED")
++            if recorded:
++                ledger_to_unresolved(ts, slug, "colour file is missing or empty")
++            return False
++        for attempt in range(1, MAX_UPLOAD_ATTEMPTS + 1):
++            result, detail = ik_upload(
++                http, local_path, f"{ts}_color.jpg", get_ik_target_folder(slug), (3, 8)
++            )
++            if result == "ok":
++                break
++            logger.warning(
++                "[UPLOAD] Session %s not confirmed: %s (attempt %d of %d)",
++                ts,
++                detail,
++                attempt,
++                MAX_UPLOAD_ATTEMPTS,
++            )
++            if result != "retry" or attempt >= MAX_UPLOAD_ATTEMPTS:
++                break
++            time.sleep(1)
++
++    if result == "ok":
++        NETWORK_OFFLINE.clear()
++        clear_rejections(ts)
++        session_update(ts, upload_status="SUCCESS")
++        logger.info("[UPLOAD] Session %s uploaded (fileId %s)", ts, detail)
++        if _clean_stage_needed(ts):
++            threading.Thread(
++                target=_clean_upload_job,
++                args=(ts, slug),
++                name="CleanUpload",
++                daemon=True,
++            ).start()
++            return True
++        return False
++
++    # Not confirmed. The capture is already in the ledger, so nothing is lost; the idle sync
++    # retries it.
++    NETWORK_OFFLINE.set()
++    session_update(ts, upload_status="FAILED")
++    if result == "auth":
++        log_throttled(
++            logger,
++            logging.CRITICAL,
++            "ik-auth",
++            3600.0,
++            "[UPLOAD] ImageKit refused the key (%s): uploads are blocked, captures stay pending",
++            detail,
++        )
++    elif result == "rejected":
++        if note_rejection(ts) >= UPLOAD_REJECT_LIMIT and recorded:
++            ledger_to_unresolved(
++                ts, slug, f"rejected {UPLOAD_REJECT_LIMIT} times: {detail}"
++            )
++    if not recorded:
++        try:
++            ledger_add(
++                ts, slug
++            )  # safety net: the registration at capture time had failed
++        except Exception as fallback_err:
++            logger.critical(
++                "[OFFLINE CACHE] Could not record session %s in the pending list: %s",
++                ts,
++                fallback_err,
++            )
++    logger.warning(
++        "[OFFLINE FALLBACK] Session %s is not uploaded yet; it stays in the pending list.",
++        ts,
++    )
++    return False
++
++
++def upload_queue_worker():
++    http = requests.Session()
++    try:
++        _upload_queue_loop(http)
++    finally:
++        http.close()
++
++
++def _upload_queue_loop(http):
++    logger.info("[INIT] Cloud Upload Worker: Active and bound.")
++
++    while not SHUTDOWN_EVENT.is_set():
++        try:
++            hint = upload_queue.get(timeout=1.0)
++        except queue.Empty:
++            continue
++
++        # The queue only carries hints; the ledger is the record. A hint is (id, slug, recorded).
++        ts = None
++        claimed = False
++        handed_over = False
++        try:
++            ts, slug, recorded = hint
++            if not UPLOAD_SWITCH_ON.is_set():
++                # switched OFF while this hint waited; the ledger keeps the capture
++                continue
++            entry = None
++            if recorded:
++                entry = ledger_get(ts)
++                if entry is None:
++                    logger.info(
++                        "[UPLOAD] Session %s is no longer pending (deleted or already confirmed); skipping",
++                        ts,
++                    )
++                    continue
++                slug = entry.slug
++            if not claim_upload(ts):
++                logger.info(
++                    "[UPLOAD] Session %s is already being uploaded; skipping", ts
++                )
++                continue
++            claimed = True
++            if entry is not None and entry.clean_only:
++                threading.Thread(
++                    target=_clean_upload_job,
++                    args=(ts, slug),
++                    name="CleanUpload",
++                    daemon=True,
++                ).start()
++                handed_over = True
++                continue
++            handed_over = _upload_processed(http, ts, slug, recorded)
++        except Exception:
++            logger.exception("[UPLOAD WORKER] Worker exception")
++            time.sleep(1)
++        finally:
++            if claimed and not handed_over:
++                release_upload(ts)
++            upload_queue.task_done()
+diff --git a/server.py b/server.py
+index 4720ea6..c6e0ca9 100644
+--- a/server.py
++++ b/server.py
+@@ -583,398 +583,23 @@ def set_job_switch(name, on):
+     return job_switches()
+ 
+ 
+-# UPLOAD LEDGER, ATOMIC FILE WRITES, UPLOAD RESULTS
+-# ==================================================
+-# pending_uploads.txt is the single record of captures that are not fully uploaded yet. One
+-# line per capture: "<id>|<slug>" (the slug is percent-encoded), or "<id>|<slug>|c" when only
+-# the clean photo is left. A bare "<id>" is a legacy line written before slugs existed.
+-# Rules for every helper below:
+-#   - the whole read-modify-write happens under cache_file_lock, and the lock is never nested;
+-#   - no network call is ever made while the lock is held;
+-#   - removals rewrite through a temp file in the same folder and os.replace, so a reader (or a
+-#     power cut) sees the old file or the complete new one;
+-#   - a line only counts once its newline is there (a cut-off last line is never trusted);
+-#   - lines that cannot be read are moved to unresolved_uploads.txt, never silently dropped.
+-
+-LedgerEntry = namedtuple("LedgerEntry", "id slug clean_only legacy")
+-_LEDGER_ID_RE = re.compile(r"[0-9]{1,20}")
++from booth.uploads.idle_sync import idle_sync_worker
++from booth.uploads.ledger import (
++    clear_rejections,
++    inflight_snapshot,
++    ledger_add,
++    ledger_contains,
++    ledger_remove,
++    ledger_snapshot,
++    ledger_startup_check,
++)
++from booth.uploads.upload_worker import upload_queue_worker
+ 
+ 
+ # File helpers (atomic_write_bytes, _fsync_dir, _fsync_file) live in ops/fsutil.py.
+ from ops.fsutil import _fsync_dir, _fsync_file, atomic_write_bytes
+ 
+ 
+-def _ledger_format(entry_id, slug, clean_only=False):
+-    return f"{entry_id}|{quote(slug or '', safe='')}" + ("|c" if clean_only else "")
+-
+-
+-def _ledger_parse(line):
+-    # A LedgerEntry, None for a blank line, or a string with the reason the line is bad.
+-    line = line.strip()
+-    if not line:
+-        return None
+-    parts = line.split("|")
+-    if not _LEDGER_ID_RE.fullmatch(parts[0]):
+-        return "id is not 1-20 digits"
+-    if len(parts) == 1:
+-        return LedgerEntry(parts[0], _normalize_slug(LEGACY_LEDGER_SLUG), False, True)
+-    if len(parts) == 2:
+-        return LedgerEntry(parts[0], unquote(parts[1]), False, False)
+-    if len(parts) == 3 and parts[2] == "c":
+-        return LedgerEntry(parts[0], unquote(parts[1]), True, False)
+-    return "unknown format"
+-
+-
+-def _ledger_read_locked():
+-    # (entries without duplicates in file order, [(raw line, reason)] for bad lines)
+-    try:
+-        with open(PENDING_LEDGER_PATH, "r", encoding="utf-8", errors="replace") as f:
+-            text = f.read()
+-    except FileNotFoundError:
+-        return [], []
+-    entries, bad, index = [], [], {}
+-    pieces = text.split("\n")
+-    if text and not text.endswith("\n"):
+-        # The last piece may be cut off (a power cut in the middle of an append); a cut-off
+-        # slug would be wrong, so it is not accepted.
+-        bad.append((pieces.pop().strip(), "incomplete last line (no newline)"))
+-    for raw in pieces:
+-        parsed = _ledger_parse(raw)
+-        if parsed is None:
+-            continue
+-        if isinstance(parsed, str):
+-            bad.append((raw.strip(), parsed))
+-            continue
+-        if parsed.id in index:
+-            # The same capture twice: keep the first; "colour still pending" wins.
+-            old = entries[index[parsed.id]]
+-            entries[index[parsed.id]] = old._replace(
+-                clean_only=old.clean_only and parsed.clean_only
+-            )
+-            continue
+-        index[parsed.id] = len(entries)
+-        entries.append(parsed)
+-    return entries, bad
+-
+-
+-def _unresolved_append_locked(rows):
+-    if not rows:
+-        return
+-    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+-    with open(UNRESOLVED_LEDGER_PATH, "a", encoding="utf-8") as f:
+-        for ident, slug, reason in rows:
+-            f.write(
+-                f"{ident}|{quote(slug or '', safe='')}|{quote(reason, safe=' /,:()._-')}|{stamp}\n"
+-            )
+-        f.flush()
+-        os.fsync(f.fileno())
+-
+-
+-def _ledger_write_locked(entries, bad):
+-    # Lines that cannot be read go to the unresolved file first, then the ledger is replaced.
+-    _unresolved_append_locked(
+-        [
+-            (quote(raw, safe=""), "", f"unreadable ledger line: {why}")
+-            for raw, why in bad
+-        ]
+-    )
+-    data = "".join(
+-        _ledger_format(e.id, e.slug, e.clean_only) + "\n" for e in entries
+-    ).encode("utf-8")
+-    atomic_write_bytes(PENDING_LEDGER_PATH, data, fsync=True)
+-    _fsync_dir(PENDING_LEDGER_PATH)
+-
+-
+-def ledger_snapshot():
+-    with cache_file_lock:
+-        return _ledger_read_locked()[0]
+-
+-
+-def ledger_get(entry_id):
+-    for entry in ledger_snapshot():
+-        if entry.id == entry_id:
+-            return entry
+-    return None
+-
+-
+-def ledger_contains(entry_id):
+-    return ledger_get(entry_id) is not None
+-
+-
+-def ledger_add(entry_id, slug):
+-    # Appends one line and fsyncs it. False when the capture is already in the ledger.
+-    with cache_file_lock:
+-        entries, bad = _ledger_read_locked()
+-        if any(e.id == entry_id for e in entries):
+-            return False
+-        if bad:
+-            _ledger_write_locked(entries, bad)  # clears a cut-off tail first
+-        existed = os.path.exists(PENDING_LEDGER_PATH)
+-        with open(PENDING_LEDGER_PATH, "a", encoding="utf-8") as f:
+-            f.write(_ledger_format(entry_id, slug) + "\n")
+-            f.flush()
+-            os.fsync(f.fileno())
+-        if not existed:
+-            _fsync_dir(PENDING_LEDGER_PATH)
+-        return True
+-
+-
+-def ledger_remove(ids):
+-    # Removes exactly these ids from the CURRENT file. Returns how many were removed.
+-    ids = set(ids)
+-    if not ids:
+-        return 0
+-    with cache_file_lock:
+-        entries, bad = _ledger_read_locked()
+-        keep = [e for e in entries if e.id not in ids]
+-        removed = len(entries) - len(keep)
+-        if removed or bad:
+-            _ledger_write_locked(keep, bad)
+-        return removed
+-
+-
+-def ledger_set_clean_only(entry_id, clean_only):
+-    # Marks a capture as "only the clean photo is left" (or back).
+-    with cache_file_lock:
+-        entries, bad = _ledger_read_locked()
+-        out, changed = [], False
+-        for e in entries:
+-            if e.id == entry_id and e.clean_only != clean_only:
+-                e, changed = e._replace(clean_only=clean_only), True
+-            out.append(e)
+-        if changed or bad:
+-            _ledger_write_locked(out, bad)
+-        return changed
+-
+-
+-def ledger_to_unresolved(entry_id, slug, reason):
+-    # Unresolved list first (fsynced), then out of the ledger.
+-    with cache_file_lock:
+-        _unresolved_append_locked([(entry_id, slug, reason)])
+-        entries, bad = _ledger_read_locked()
+-        keep = [e for e in entries if e.id != entry_id]
+-        if len(keep) != len(entries) or bad:
+-            _ledger_write_locked(keep, bad)
+-    logger.error(
+-        "[LEDGER] Capture %s (slug %r) moved to %s: %s",
+-        entry_id,
+-        slug,
+-        UNRESOLVED_LEDGER_PATH,
+-        reason,
+-    )
+-
+-
+-def ledger_startup_check():
+-    # Runs once before any worker starts: stale temp files out, unreadable lines to the
+-    # unresolved list, legacy bare ids made explicit, and a summary of what is waiting.
+-    removed_tmp = 0
+-    for directory in (
+-        ROOT_DIR,
+-        CAPTURE_DIR,
+-        SAVED_DIR,
+-        NAKED_DIR,
+-        ARCHIVE_DIR,
+-        NAKED_ARCHIVE_DIR,
+-    ):
+-        try:
+-            names = os.listdir(directory)
+-        except OSError:
+-            continue
+-        for name in names:
+-            stale = name.endswith(".tmp") and (
+-                directory != ROOT_DIR or name.startswith("pending_uploads")
+-            )
+-            if stale or (directory == ROOT_DIR and name == "pending_uploads.tmp"):
+-                try:
+-                    os.remove(os.path.join(directory, name))
+-                    removed_tmp += 1
+-                except OSError:
+-                    pass
+-    with cache_file_lock:
+-        entries, bad = _ledger_read_locked()
+-        legacy = [e.id for e in entries if e.legacy]
+-        for raw, why in bad:
+-            logger.error(
+-                "[LEDGER] Unreadable line %r (%s): moved to %s",
+-                raw,
+-                why,
+-                UNRESOLVED_LEDGER_PATH,
+-            )
+-        if legacy:
+-            logger.warning(
+-                "[LEDGER] %d legacy line(s) without a slug are treated as slug %r: %s",
+-                len(legacy),
+-                _normalize_slug(LEGACY_LEDGER_SLUG),
+-                legacy[:5],
+-            )
+-        if bad or legacy:
+-            _ledger_write_locked([e._replace(legacy=False) for e in entries], bad)
+-    by_slug = {}
+-    for e in entries:
+-        by_slug[e.slug or "no event"] = by_slug.get(e.slug or "no event", 0) + 1
+-    unresolved = 0
+-    try:
+-        with open(UNRESOLVED_LEDGER_PATH, "r", encoding="utf-8", errors="replace") as f:
+-            unresolved = sum(1 for line in f if line.strip())
+-    except OSError:
+-        pass
+-    logger.info(
+-        "[LEDGER] %d pending (%s), %d line(s) in %s, %d stale temp file(s) removed",
+-        len(entries),
+-        ", ".join(f"{k}: {v}" for k, v in sorted(by_slug.items())) or "none",
+-        unresolved,
+-        UNRESOLVED_LEDGER_PATH,
+-        removed_tmp,
+-    )
+-    if unresolved:
+-        logger.warning(
+-            "[LEDGER] %s holds %d capture(s) that need a look",
+-            UNRESOLVED_LEDGER_PATH,
+-            unresolved,
+-        )
+-
+-
+-# In-flight claims: the upload worker and the idle sync must never upload the same capture at
+-# the same time. Whoever claims an id uploads it; the other one skips it.
+-_inflight_ids = set()
+-_inflight_lock = threading.Lock()
+-
+-
+-def claim_upload(entry_id):
+-    with _inflight_lock:
+-        if entry_id in _inflight_ids:
+-            return False
+-        _inflight_ids.add(entry_id)
+-        return True
+-
+-
+-def release_upload(entry_id):
+-    with _inflight_lock:
+-        _inflight_ids.discard(entry_id)
+-
+-
+-def inflight_snapshot():
+-    with _inflight_lock:
+-        return set(_inflight_ids)
+-
+-
+-# Rejections (HTTP 400, 404, 413 ...) per capture: how often, and when it may be tried again.
+-_upload_rejects = {}
+-_upload_rejects_lock = threading.Lock()
+-_auth_blocked_until = 0.0
+-
+-
+-def note_rejection(entry_id):
+-    # Returns how many times this capture has been rejected, and starts its backoff.
+-    with _upload_rejects_lock:
+-        count = _upload_rejects.get(entry_id, (0, 0.0))[0] + 1
+-        steps = tuple(UPLOAD_REJECT_BACKOFF) or (300,)
+-        wait = steps[min(count, len(steps)) - 1]
+-        _upload_rejects[entry_id] = (count, time.monotonic() + wait)
+-        return count
+-
+-
+-def backoff_active(entry_id):
+-    with _upload_rejects_lock:
+-        entry = _upload_rejects.get(entry_id)
+-        return bool(entry) and time.monotonic() < entry[1]
+-
+-
+-def clear_rejections(entry_id):
+-    with _upload_rejects_lock:
+-        _upload_rejects.pop(entry_id, None)
+-
+-
+-def interpret_upload_response(response, remote_filename):
+-    # ("ok", fileId) | ("retry", why) | ("auth", why) | ("rejected", why)
+-    code = response.status_code
+-    if code == 200:
+-        if not UPLOAD_VALIDATE_RESPONSE:
+-            return "ok", "(answer not checked)"
+-        try:
+-            data = response.json()
+-        except Exception:
+-            return (
+-                "retry",
+-                "HTTP 200 but the body is not JSON (captive portal or proxy?)",
+-            )
+-        if not isinstance(data, dict):
+-            return "retry", "HTTP 200 but the JSON is not an object"
+-        file_id = data.get("fileId")
+-        if not isinstance(file_id, str) or not file_id.strip():
+-            return "retry", "HTTP 200 but the answer has no fileId"
+-        path = data.get("filePath")
+-        if not isinstance(path, str) or not path.endswith("/" + remote_filename):
+-            return (
+-                "retry",
+-                f"HTTP 200 but filePath {path!r} does not end with /{remote_filename}",
+-            )
+-        return "ok", file_id
+-    if code in (401, 403):
+-        return "auth", f"HTTP {code}: ImageKit refused the key"
+-    if code in (408, 429) or code >= 500:
+-        return "retry", f"HTTP {code}"
+-    return "rejected", f"HTTP {code}"
+-
+-
+-def ik_upload(http, local_path, remote_filename, folder, timeout):
+-    # The one upload function (processed photo, clean photo, idle sync).
+-    # Returns (result, detail) with result "ok", "retry", "auth" or "rejected".
+-    try:
+-        with open(local_path, "rb") as f:
+-            files = {
+-                "file": (remote_filename, f, "image/jpeg"),
+-                "fileName": (None, remote_filename),
+-                "useUniqueFileName": (None, "false"),
+-                "folder": (None, folder),
+-            }
+-            headers = {"Authorization": f"Basic {IK_AUTH_STRING}"}
+-            response = http.post(
+-                IK_UPLOAD_URL, headers=headers, files=files, timeout=timeout
+-            )
+-    except Exception as exc:
+-        return "retry", f"{type(exc).__name__}: {exc}"
+-    result, detail = interpret_upload_response(response, remote_filename)
+-    if result == "retry" and response.status_code == 200:
+-        log_throttled(
+-            logger,
+-            logging.WARNING,
+-            "upload-bad-answer",
+-            300.0,
+-            "[UPLOAD] Unexpected answer from ImageKit (%s). Body starts: %r",
+-            detail,
+-            response.text[:200],
+-        )
+-    elif result == "ok" and UPLOAD_VALIDATE_RESPONSE:
+-        try:
+-            returned = response.json().get("filePath", "")
+-        except Exception:
+-            returned = ""
+-        if returned != f"{folder}/{remote_filename}":
+-            log_throttled(
+-                logger,
+-                logging.WARNING,
+-                "upload-path-differs",
+-                300.0,
+-                "[UPLOAD] ImageKit stored %r but %r was expected",
+-                returned,
+-                f"{folder}/{remote_filename}",
+-            )
+-    return result, detail
+-
+-
+-def jpeg_file_usable(path):
+-    # Exists, is not empty and starts with the JPEG marker (a file that was not fsynced may not
+-    # have survived a power cut intact).
+-    try:
+-        if os.path.getsize(path) <= 0:
+-            return False
+-        with open(path, "rb") as f:
+-            return f.read(2) == b"\xff\xd8"
+-    except OSError:
+-        return False
+-
+-
+ init_ascii_tiles()
+ 
+ 
+@@ -1718,415 +1343,6 @@ def print_worker():
+             print_queue.task_done()
+ 
+ 
+-def _clean_file_path(ts):
+-    return os.path.join(NAKED_DIR, f"{ts}_clean.jpg")
+-
+-
+-def upload_clean_capture(ts, slug, http, attempts=2):
+-    # Uploads <ts>_clean.jpg to the clean ImageKit folder of the capture's event. Returns "none"
+-    # (no usable clean file: nothing to upload), "ok", "retry", "auth" or "rejected". It never
+-    # raises; a failed clean upload never affects the processed upload, the print or the session.
+-    path = _clean_file_path(ts)
+-    if not jpeg_file_usable(path):
+-        logger.debug("[CLEAN UPLOAD] No usable clean file for session %s; skipping", ts)
+-        return "none"
+-    if not IK_UPLOADS_ENABLED:
+-        return "retry"
+-    result, detail = "retry", ""
+-    for attempt in range(1, attempts + 1):
+-        try:
+-            result, detail = ik_upload(
+-                http, path, f"{ts}_clean.jpg", get_ik_clean_folder(slug), (3, 8)
+-            )
+-        except Exception as exc:
+-            result, detail = "retry", f"{type(exc).__name__}: {exc}"
+-        if result == "ok":
+-            logger.info("[CLEAN UPLOAD] Session %s uploaded", ts)
+-            return "ok"
+-        logger.warning(
+-            "[CLEAN UPLOAD] Session %s not confirmed: %s (attempt %d of %d)",
+-            ts,
+-            detail,
+-            attempt,
+-            attempts,
+-        )
+-        if result != "retry" or attempt >= attempts:
+-            break
+-        time.sleep(2)
+-    return result
+-
+-
+-def _clean_stage_needed(ts):
+-    # The processed photo is confirmed. If there is a usable clean photo, the capture stays in the
+-    # ledger as "clean only" until that is confirmed too; otherwise it is finished.
+-    if jpeg_file_usable(_clean_file_path(ts)):
+-        ledger_set_clean_only(ts, True)
+-        return True
+-    ledger_remove({ts})
+-    return False
+-
+-
+-def _finish_clean(ts, slug, result):
+-    # Applies the result of a clean upload to the ledger.
+-    if result in ("ok", "none"):
+-        ledger_remove({ts})
+-        clear_rejections(ts)
+-    elif result == "rejected":
+-        if note_rejection(ts) >= UPLOAD_REJECT_LIMIT:
+-            ledger_to_unresolved(
+-                ts, slug, f"clean photo rejected {UPLOAD_REJECT_LIMIT} times"
+-            )
+-    else:
+-        logger.warning(
+-            "[CLEAN UPLOAD] Session %s: the clean photo stays pending; the idle sync retries it",
+-            ts,
+-        )
+-
+-
+-def _clean_upload_job(ts, slug):
+-    # Own short-lived thread, so even a hanging clean upload cannot delay the upload worker.
+-    # The upload worker hands its claim on this capture over to this thread.
+-    http = requests.Session()
+-    try:
+-        _finish_clean(ts, slug, upload_clean_capture(ts, slug, http))
+-    except Exception:
+-        logger.exception("[CLEAN UPLOAD] Unexpected failure for session %s", ts)
+-    finally:
+-        release_upload(ts)
+-        http.close()
+-
+-
+-def _booth_idle_for_sync():
+-    # The idle sync only runs while the booth is in live mode and no upload is waiting, so a
+-    # visitor's own upload never competes with a backlog for bandwidth.
+-    if not upload_queue.empty():
+-        return False
+-    with mode_lock:
+-        return ACTIVE_SESSION["mode"] == "live"
+-
+-
+-def _find_color_file(ts):
+-    for folder in (CAPTURE_DIR, ARCHIVE_DIR):
+-        path = os.path.join(folder, f"{ts}_color.jpg")
+-        if os.path.exists(path):
+-            return path
+-    return None
+-
+-
+-def _sync_failure(entry, result, detail):
+-    # Turns a failed upload into an outcome for the pass: "retry", "auth" or "rejected".
+-    global _auth_blocked_until
+-    if result == "retry":
+-        NETWORK_OFFLINE.set()
+-        log_throttled(
+-            logger,
+-            logging.WARNING,
+-            "idle-sync-retry",
+-            300.0,
+-            "[IDLE SYNC] Upload of session %s not confirmed: %s",
+-            entry.id,
+-            detail,
+-        )
+-        return "retry"
+-    if result == "auth":
+-        _auth_blocked_until = time.monotonic() + max(0, UPLOAD_AUTH_BACKOFF)
+-        log_throttled(
+-            logger,
+-            logging.CRITICAL,
+-            "ik-auth",
+-            3600.0,
+-            "[IDLE SYNC] ImageKit refused the key (%s): uploads are blocked, captures stay pending",
+-            detail,
+-        )
+-        return "auth"
+-    count = note_rejection(entry.id)
+-    log_throttled(
+-        logger,
+-        logging.WARNING,
+-        f"idle-sync-rejected-{entry.id}",
+-        300.0,
+-        "[IDLE SYNC] Upload of session %s rejected (%s); rejection %d of %d",
+-        entry.id,
+-        detail,
+-        count,
+-        UPLOAD_REJECT_LIMIT,
+-    )
+-    if count >= UPLOAD_REJECT_LIMIT:
+-        ledger_to_unresolved(
+-            entry.id, entry.slug, f"rejected {count} times, last: {detail}"
+-        )
+-    return "rejected"
+-
+-
+-def _sync_entry(http, entry):
+-    # Uploads one pending capture. Returns (outcome, progressed): outcome is "ok", "retry",
+-    # "auth", "rejected" or "unresolved"; progressed is True if something was confirmed.
+-    progressed = False
+-    if not entry.clean_only:
+-        path = _find_color_file(entry.id)
+-        if path is None:
+-            ledger_to_unresolved(
+-                entry.id,
+-                entry.slug,
+-                "colour file not found in captures/ or captures_archive/",
+-            )
+-            return "unresolved", False
+-        if not jpeg_file_usable(path):
+-            ledger_to_unresolved(
+-                entry.id, entry.slug, f"colour file is empty or not a JPEG: {path}"
+-            )
+-            return "unresolved", False
+-        result, detail = ik_upload(
+-            http,
+-            path,
+-            f"{entry.id}_color.jpg",
+-            get_ik_target_folder(entry.slug),
+-            (4, 10),
+-        )
+-        if result != "ok":
+-            return _sync_failure(entry, result, detail), False
+-        NETWORK_OFFLINE.clear()
+-        clear_rejections(entry.id)
+-        progressed = True
+-        logger.info("[IDLE SYNC] Session %s uploaded (fileId %s)", entry.id, detail)
+-        if not _clean_stage_needed(entry.id):
+-            return "ok", True
+-    result = upload_clean_capture(entry.id, entry.slug, http, attempts=1)
+-    if result in ("ok", "none"):
+-        _finish_clean(entry.id, entry.slug, result)
+-        return "ok", True
+-    if result == "rejected":
+-        _finish_clean(entry.id, entry.slug, result)
+-        return "rejected", progressed
+-    return _sync_failure(entry, result, "clean photo"), progressed
+-
+-
+-def _idle_sync_pass(http):
+-    # One pass over the ledger: a snapshot, uploads outside every lock, and each confirmed
+-    # capture removed from the CURRENT ledger (entries added meanwhile survive).
+-    progressed = False
+-    attempted = 0
+-    for entry in ledger_snapshot():
+-        if attempted >= max(1, int(IDLE_SYNC_MAX_PER_PASS)) or SHUTDOWN_EVENT.is_set():
+-            break
+-        if not _booth_idle_for_sync():
+-            break  # a visitor started: stop between entries
+-        if backoff_active(entry.id) or not claim_upload(entry.id):
+-            continue
+-        attempted += 1
+-        try:
+-            outcome, did = _sync_entry(http, entry)
+-        finally:
+-            release_upload(entry.id)
+-        progressed = progressed or did
+-        if outcome in ("retry", "auth"):
+-            break  # the network or the service is the problem: stop this pass
+-    return progressed
+-
+-
+-def idle_sync_worker():
+-    http = requests.Session()
+-    try:
+-        _idle_sync_loop(http)
+-    finally:
+-        http.close()
+-
+-
+-def _idle_sync_loop(http):
+-
+-    # Low-priority background worker that retries the captures recorded in pending_uploads.txt
+-    # when the link recovers (and after a restart).
+-
+-    logger.info("[INIT] Idle sync worker (pending upload retries): active.")
+-    interval = max(1.0, float(IDLE_SYNC_INTERVAL))
+-    next_wait = interval
+-
+-    while not SHUTDOWN_EVENT.is_set():
+-        try:
+-            if SHUTDOWN_EVENT.wait(timeout=next_wait):
+-                break
+-            next_wait = interval
+-
+-            if not IK_UPLOADS_ENABLED:
+-                log_throttled(
+-                    logger,
+-                    logging.CRITICAL,
+-                    "no-ik-key",
+-                    3600.0,
+-                    "[IDLE SYNC] IK_PRIVATE_KEY is not set: uploads are OFF, captures stay in the pending list",
+-                )
+-                continue
+-            if not UPLOAD_SWITCH_ON.is_set():
+-                continue  # the upload switch is OFF: the pending list waits
+-            if time.monotonic() < _auth_blocked_until:
+-                continue
+-            if not _booth_idle_for_sync():
+-                next_wait = min(interval, 5.0)
+-                continue
+-            if _idle_sync_pass(http):
+-                next_wait = 2.0  # a backlog drains without waiting a full interval
+-
+-        except Exception:
+-            log_throttled(
+-                logger,
+-                logging.ERROR,
+-                "idle-sync-fault",
+-                300.0,
+-                "[IDLE SYNC] Worker exception",
+-                exc_info=True,
+-            )
+-
+-
+-# CLOUD INTERFACE BACKGROUND ENGINE
+-# ==================================================
+-
+-
+-MAX_UPLOAD_ATTEMPTS = 2
+-
+-
+-def _upload_processed(http, ts, slug, recorded):
+-    # Uploads the processed photo of one capture. Returns True when the claim on the capture was
+-    # handed over to a clean-upload thread (which then releases it).
+-    local_path = os.path.join(CAPTURE_DIR, f"{ts}_color.jpg")
+-    session_update(ts, upload_status="UPLOADING")
+-    result, detail = "retry", "uploads are off (no IK_PRIVATE_KEY)"
+-
+-    if IK_UPLOADS_ENABLED:
+-        if not jpeg_file_usable(local_path):
+-            logger.error("[UPLOAD] Colour file of session %s is missing or empty", ts)
+-            session_update(ts, upload_status="FAILED")
+-            if recorded:
+-                ledger_to_unresolved(ts, slug, "colour file is missing or empty")
+-            return False
+-        for attempt in range(1, MAX_UPLOAD_ATTEMPTS + 1):
+-            result, detail = ik_upload(
+-                http, local_path, f"{ts}_color.jpg", get_ik_target_folder(slug), (3, 8)
+-            )
+-            if result == "ok":
+-                break
+-            logger.warning(
+-                "[UPLOAD] Session %s not confirmed: %s (attempt %d of %d)",
+-                ts,
+-                detail,
+-                attempt,
+-                MAX_UPLOAD_ATTEMPTS,
+-            )
+-            if result != "retry" or attempt >= MAX_UPLOAD_ATTEMPTS:
+-                break
+-            time.sleep(1)
+-
+-    if result == "ok":
+-        NETWORK_OFFLINE.clear()
+-        clear_rejections(ts)
+-        session_update(ts, upload_status="SUCCESS")
+-        logger.info("[UPLOAD] Session %s uploaded (fileId %s)", ts, detail)
+-        if _clean_stage_needed(ts):
+-            threading.Thread(
+-                target=_clean_upload_job,
+-                args=(ts, slug),
+-                name="CleanUpload",
+-                daemon=True,
+-            ).start()
+-            return True
+-        return False
+-
+-    # Not confirmed. The capture is already in the ledger, so nothing is lost; the idle sync
+-    # retries it.
+-    NETWORK_OFFLINE.set()
+-    session_update(ts, upload_status="FAILED")
+-    if result == "auth":
+-        log_throttled(
+-            logger,
+-            logging.CRITICAL,
+-            "ik-auth",
+-            3600.0,
+-            "[UPLOAD] ImageKit refused the key (%s): uploads are blocked, captures stay pending",
+-            detail,
+-        )
+-    elif result == "rejected":
+-        if note_rejection(ts) >= UPLOAD_REJECT_LIMIT and recorded:
+-            ledger_to_unresolved(
+-                ts, slug, f"rejected {UPLOAD_REJECT_LIMIT} times: {detail}"
+-            )
+-    if not recorded:
+-        try:
+-            ledger_add(
+-                ts, slug
+-            )  # safety net: the registration at capture time had failed
+-        except Exception as fallback_err:
+-            logger.critical(
+-                "[OFFLINE CACHE] Could not record session %s in the pending list: %s",
+-                ts,
+-                fallback_err,
+-            )
+-    logger.warning(
+-        "[OFFLINE FALLBACK] Session %s is not uploaded yet; it stays in the pending list.",
+-        ts,
+-    )
+-    return False
+-
+-
+-def upload_queue_worker():
+-    http = requests.Session()
+-    try:
+-        _upload_queue_loop(http)
+-    finally:
+-        http.close()
+-
+-
+-def _upload_queue_loop(http):
+-    logger.info("[INIT] Cloud Upload Worker: Active and bound.")
+-
+-    while not SHUTDOWN_EVENT.is_set():
+-        try:
+-            hint = upload_queue.get(timeout=1.0)
+-        except queue.Empty:
+-            continue
+-
+-        # The queue only carries hints; the ledger is the record. A hint is (id, slug, recorded).
+-        ts = None
+-        claimed = False
+-        handed_over = False
+-        try:
+-            ts, slug, recorded = hint
+-            if not UPLOAD_SWITCH_ON.is_set():
+-                # switched OFF while this hint waited; the ledger keeps the capture
+-                continue
+-            entry = None
+-            if recorded:
+-                entry = ledger_get(ts)
+-                if entry is None:
+-                    logger.info(
+-                        "[UPLOAD] Session %s is no longer pending (deleted or already confirmed); skipping",
+-                        ts,
+-                    )
+-                    continue
+-                slug = entry.slug
+-            if not claim_upload(ts):
+-                logger.info(
+-                    "[UPLOAD] Session %s is already being uploaded; skipping", ts
+-                )
+-                continue
+-            claimed = True
+-            if entry is not None and entry.clean_only:
+-                threading.Thread(
+-                    target=_clean_upload_job,
+-                    args=(ts, slug),
+-                    name="CleanUpload",
+-                    daemon=True,
+-                ).start()
+-                handed_over = True
+-                continue
+-            handed_over = _upload_processed(http, ts, slug, recorded)
+-        except Exception:
+-            logger.exception("[UPLOAD WORKER] Worker exception")
+-            time.sleep(1)
+-        finally:
+-            if claimed and not handed_over:
+-                release_upload(ts)
+-            upload_queue.task_done()
+-
+-
+ # SYNCHRONOUS MATERIALIZATION BARRIER CORE LOOP
+ # ==================================================
+ 
