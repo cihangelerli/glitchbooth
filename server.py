@@ -156,57 +156,14 @@ from config.settings import (
 )
 
 
-def _normalize_slug(slug) -> str:
-    return (slug or "").strip().strip("/")
+from booth.event import (
+    _normalize_slug,
+    current_event_slug,
+    get_ik_clean_folder,
+    get_ik_target_folder,
+    get_landing_url,
+)
 
-
-def current_event_slug() -> str:
-    return _normalize_slug(EVENT_SLUG)
-
-
-def get_ik_target_folder(slug=None) -> str:
-
-    # Computes the ImageKit folder path dynamically at call-time. 'slug' is the event a
-    # capture was taken in; None means the event running now.
-    # - Naked Mode (""):      '/booth_captures'
-    # - Event Mode ("slug"):  '/booth_captures/slug'
-
-    slug = current_event_slug() if slug is None else _normalize_slug(slug)
-    if slug:
-        return f"/{IK_BASE_FOLDER}/{slug}"
-    return f"/{IK_BASE_FOLDER}"
-
-
-def get_ik_clean_folder(slug=None) -> str:
-
-    # Same structure as get_ik_target_folder(), under the sibling clean base folder.
-    # - Naked Mode (""):      '/booth_captures_clean'
-    # - Event Mode ("slug"):  '/booth_captures_clean/slug'
-
-    slug = current_event_slug() if slug is None else _normalize_slug(slug)
-    if slug:
-        return f"/{IK_CLEAN_BASE_FOLDER}/{slug}"
-    return f"/{IK_CLEAN_BASE_FOLDER}"
-
-
-def get_landing_url(ts: str, slug=None) -> str:
-
-    # Constructs the landing URL for capture timestamp 'ts'.
-    # - Naked Mode (""):      'https://glitchbooth.online/p/{ts}'
-    # - Event Mode ("slug"):  'https://glitchbooth.online/slug/p/{ts}'
-
-    slug = current_event_slug() if slug is None else _normalize_slug(slug)
-    domain = BASE_DOMAIN.rstrip("/")
-    if slug:
-        return f"{domain}/{slug}/p/{ts}"
-    return f"{domain}/p/{ts}"
-
-
-if not re.fullmatch(r"[A-Za-z0-9._-]*", current_event_slug()):
-    logger.warning(
-        "[CONFIG] EVENT_SLUG=%r contains characters other than letters, digits, '.', '_' and '-'. It is used exactly as written; check that it matches the website's slug.",
-        EVENT_SLUG,
-    )
 
 for _name, _ok in (
     ("IDLE_SYNC_INTERVAL", IDLE_SYNC_INTERVAL >= 1),
@@ -508,19 +465,7 @@ MSG_PRINT_RETRY = "BASKIDA BİR SORUN YAŞANDI :( TEKRAR DENİYORUM!"
 MSG_PRINT_FAILED = "BASKIDA BİR SORUN YAŞANDI :("
 
 
-# SESSION STATE HELPERS
-# ==================================================
-# Everything that changes the active session from a worker thread goes through
-# session_update(), which ignores updates for a session that is no longer the active one.
-# Everything that returns the booth to the live view goes through reset_to_live().
-
-
-def session_update(session_id, **fields):
-    with mode_lock:
-        if ACTIVE_SESSION["session_id"] != session_id:
-            return False
-        ACTIVE_SESSION.update(fields)
-        return True
+from booth.session import reset_to_live, session_update
 
 
 # Session notices (set_notice, current_notice and helpers) live in ops/notice.py.
@@ -531,35 +476,6 @@ from ops.notice import (
     current_notice,
     set_notice,
 )
-
-
-def reset_to_live(reason, expected_session_id=None, only_if_mode=None):
-    # The single way back to the live view (button, review timeout, camera problem, web).
-    with mode_lock:
-        if only_if_mode is not None and ACTIVE_SESSION["mode"] not in only_if_mode:
-            return False
-        if (
-            expected_session_id is not None
-            and ACTIVE_SESSION["session_id"] != expected_session_id
-        ):
-            return False
-        previous_session = ACTIVE_SESSION["session_id"]
-        ACTIVE_SESSION.update(
-            mode="live",
-            session_id=None,
-            upload_status="IDLE",
-            print_state="idle",
-            countdown_remaining=POSE_COUNTDOWN_SECONDS,
-            latest_since=0.0,
-        )
-        _set_notice_locked("", None)
-        shared_state.capture_lock_until = time.time() + CAPTURE_LOCK_SECONDS
-    logger.info(
-        "[STATE ENGINE] Returning to the live view (%s). Cleared session %s.",
-        reason,
-        previous_session,
-    )
-    return True
 
 
 def enqueue_print(ts, source, wait=0.0):
@@ -1079,10 +995,6 @@ from ops.sysinfo import network_status_worker, telemetry_worker
 
 # SUBSYSTEM DRIVERS
 # ==================================================
-
-
-
-
 
 
 # The other effects, the pipeline and the CRT overlay live in core/. Importing the pipeline
@@ -3109,14 +3021,6 @@ def captures(filename):
 
 def _power_error(message, status=500):
     return jsonify({"status": "error", "message": message}), status
-
-
-
-
-
-
-
-
 
 
 def _power_route(action, args, label, ok_status, ok_message):
