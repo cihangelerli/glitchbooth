@@ -955,10 +955,25 @@ index 0000000..c197de5
 +                release_upload(ts)
 +            upload_queue.task_done()
 diff --git a/server.py b/server.py
-index 4720ea6..c6e0ca9 100644
+index defe64d..c6e0ca9 100644
 --- a/server.py
 +++ b/server.py
-@@ -583,398 +583,23 @@ def set_job_switch(name, on):
+@@ -156,13 +156,7 @@ from config.settings import (
+ )
+ 
+ 
+-from booth.event import (
+-    _normalize_slug,
+-    current_event_slug,
+-    get_ik_clean_folder,
+-    get_ik_target_folder,
+-    get_landing_url,
+-)
++from booth.event import current_event_slug, get_ik_target_folder, get_landing_url
+ 
+ 
+ for _name, _ok in (
+@@ -589,398 +583,23 @@ def set_job_switch(name, on):
      return job_switches()
  
  
@@ -1368,7 +1383,7 @@ index 4720ea6..c6e0ca9 100644
  init_ascii_tiles()
  
  
-@@ -1718,415 +1343,6 @@ def print_worker():
+@@ -1724,415 +1343,6 @@ def print_worker():
              print_queue.task_done()
  
  
